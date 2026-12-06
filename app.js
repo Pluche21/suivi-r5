@@ -3,24 +3,31 @@
    1. Outils (formatage des nombres et des dates)
    2. Calculs (coûts, km, économie) : fonctions "pures", faciles à tester
    3. Affichage des écrans
-   4. Formulaires (ajout de recharge, relevé, dépense)
-   5. Réglages (import, export, photo)
-   6. Navigation et démarrage
+   4. Fenêtres de confirmation et message « C'est fait »
+   5. Formulaires (ajout ET modification de recharge, relevé, dépense, tarif)
+   6. Réglages (import, export, photo et cadrage)
+   7. Navigation et démarrage
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
+const VERSION_APPLI = '1.1';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
 const fmtEuro = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 const fmtEuro2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtNombre = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+const fmtKwh = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 3 });   // ex. 11,019 kWh
+const fmtPrix = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 4 }); // ex. 0,158
 const fmtDate = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
 const $ = (sel) => document.querySelector(sel);
 // Date du jour en heure locale (toISOString donnerait l'heure de Londres)
 const aujourdhui = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const nombre = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+// Un montant nul ou absent s'affiche « — » plutôt que « 0 € » (plus honnête : on ne sait pas encore).
+// Seuil : 0,50 € pour le format sans centimes (sinon 0,30 € s'afficherait « 0 € »), 0,005 € sinon.
+const euroOuTiret = (n, fmt = fmtEuro2) => (Number.isFinite(n) && Math.abs(n) >= (fmt === fmtEuro ? 0.5 : 0.005) ? fmt.format(n) : '—');
 const dateLisible = (iso) => iso ? fmtDate.format(new Date(iso + 'T12:00:00')) : '';
 
 // Crée un élément HTML sans jamais interpréter de texte comme du code (sécurité).
@@ -38,19 +45,29 @@ function el(tag, props = {}, enfants = []) {
 /* ---------- 2. Calculs ---------- */
 
 // Tarif en vigueur à une date : le dernier dont "depuis" est passé.
-function tarifA(liste, date) {
+// Renvoie l'objet complet { depuis, prix, arrondi } (arrondi est facultatif).
+function tarifObjetA(liste, date) {
   const tries = [...liste].sort((a, b) => a.depuis.localeCompare(b.depuis));
-  let prix = tries.length ? tries[0].prix : 0;
-  tries.forEach((t) => { if (t.depuis <= date) prix = t.prix; });
-  return prix;
+  // Avant le tout premier tarif : on reprend son prix (comme en V1) mais SANS l'arrondi,
+  // pour ne pas appliquer après coup une règle de facturation qui n'existait pas encore.
+  let tarif = tries.length ? { prix: tries[0].prix } : { prix: 0 };
+  tries.forEach((t) => { if (t.depuis <= date) tarif = t; });
+  return tarif;
+}
+const tarifA = (liste, date) => nombre(tarifObjetA(liste, date).prix);
+
+// kWh réellement facturés : certaines bornes (Izivia) facturent chaque kWh ENTAMÉ.
+// Le "- 1e-6" évite qu'un 12,0000001 dû aux arrondis informatiques devienne 13.
+function kwhFactures(kwh, tarif) {
+  return tarif.arrondi ? Math.ceil(nombre(kwh) - 1e-6) : nombre(kwh);
 }
 
-// Coût d'une recharge : le montant saisi s'il existe, sinon kWh × tarif.
+// Coût d'une recharge : le montant saisi s'il existe, sinon kWh facturés × tarif.
 function coutRecharge(r, d = donnees) {
   if (r.cout !== null && r.cout !== undefined && r.cout !== '') return nombre(r.cout);
-  const prix = tarifA(d.tarifs[r.type] || [], r.date);
+  const tarif = tarifObjetA(d.tarifs[r.type] || [], r.date);
   const pertes = r.type === 'maison' ? 1 + nombre(d.reglages.pertesMaison) / 100 : 1;
-  return nombre(r.kwh) * prix * pertes;
+  return kwhFactures(r.kwh, tarif) * nombre(tarif.prix) * pertes;
 }
 
 function prixAcquisition(v) {
@@ -124,43 +141,64 @@ function afficherAccueil() {
   $('#hero-sous-titre').textContent = 'Renault 5 E-Tech' + (c.kmActuel ? ' · ' + fmtNombre.format(c.kmActuel) + ' km' : '');
 
   const aDesDonnees = donnees.recharges.length || v.prixVehicule;
-  $('#kpi-economie').textContent = aDesDonnees ? fmtEuro.format(c.economie) : '—';
+  $('#kpi-economie').textContent = aDesDonnees ? euroOuTiret(c.economie, fmtEuro) : '—';
   $('#kpi-economie-detail').textContent = v.dateAchat
     ? `Depuis le ${dateLisible(v.dateAchat)} · diesel ${fmtNombre.format(donnees.reglages.consoDiesel)} L/100 km`
     : 'Importe tes données dans Réglages pour commencer.';
-  $('#kpi-cout-total').textContent = aDesDonnees ? fmtEuro.format(c.coutTotal) : '—';
+  $('#kpi-cout-total').textContent = aDesDonnees ? euroOuTiret(c.coutTotal, fmtEuro) : '—';
   $('#kpi-cout-total-detail').textContent =
-    `achat ${fmtEuro.format(c.acquisition)} · énergie ${fmtEuro2.format(c.energie)} · entretien ${fmtEuro2.format(c.entretien)}`;
-  $('#kpi-cout-100').textContent = c.kmParcourus ? fmtEuro2.format(c.cout100) : '—';
+    `achat ${euroOuTiret(c.acquisition, fmtEuro)} · énergie ${euroOuTiret(c.energie)} · entretien ${euroOuTiret(c.entretien)}`;
+  $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
   // Bandeau : dernière recharge + rappel de sauvegarde
   const derniere = [...donnees.recharges].sort((a, b) => b.date.localeCompare(a.date))[0];
   const morceaux = [];
-  if (derniere) morceaux.push(`Dernière recharge : ${derniere.type}, ${dateLisible(derniere.date)} · ${fmtEuro2.format(coutRecharge(derniere))}`);
+  if (derniere) morceaux.push(`Dernière recharge : ${derniere.type}, ${dateLisible(derniere.date)} · ${euroOuTiret(coutRecharge(derniere))}`);
   const joursExport = donnees.dernierExport ? (Date.now() - new Date(donnees.dernierExport)) / 864e5 : Infinity;
   if (aDesDonnees && joursExport > 30) morceaux.push('Pense à exporter ta sauvegarde (Réglages).');
   $('#bandeau-info').textContent = morceaux.join(' · ');
 
+  afficherPhoto();
+}
+
+// Photo + cadrage : appliqués au bandeau de l'accueil ET à l'aperçu des Réglages.
+function afficherPhoto() {
   const photo = Storage.chargerPhoto();
-  $('#hero').style.setProperty('--photo', photo ? `url("${photo}")` : 'url("assets/accueil-defaut.svg")');
+  const cadrage = Storage.chargerCadrage();
+  ['#hero', '#hero-apercu'].forEach((sel) => {
+    const h = $(sel);
+    h.style.setProperty('--photo', photo ? `url("${photo}")` : 'url("assets/accueil-defaut.svg")');
+    h.style.setProperty('--cadrage', `${cadrage.x}% ${cadrage.y}%`);
+  });
+  $('#bloc-cadrage').hidden = !photo;   // pas de cadrage sans photo personnelle
+  $('#cadrage-x').value = cadrage.x;
+  $('#cadrage-y').value = cadrage.y;
 }
 
 let filtreHistorique = 'recharges';
 
-function ligne(icone, titre, sous, montant, onSupprimer) {
+// Une ligne de liste : toute la zone est un bouton « modifier », le ✕ supprime.
+function ligne(icone, titre, sous, montant, onModifier, onSupprimer) {
   return el('li', { class: 'ligne' }, [
-    el('div', { class: 'ligne-icone', 'aria-hidden': 'true' }, icone),
-    el('div', { class: 'ligne-corps' }, [el('div', { class: 'ligne-titre' }, titre), el('div', { class: 'ligne-sous' }, sous)]),
-    el('div', { class: 'ligne-montant' }, montant),
+    // <span> et non <div> : un bouton ne doit contenir que des éléments « en ligne » (règle HTML)
+    el('button', { class: 'ligne-zone', 'aria-label': 'Modifier : ' + titre + ', ' + sous, onclick: onModifier }, [
+      el('span', { class: 'ligne-icone', 'aria-hidden': 'true' }, icone),
+      el('span', { class: 'ligne-corps' }, [el('span', { class: 'ligne-titre' }, titre), el('span', { class: 'ligne-sous' }, sous)]),
+      el('span', { class: 'ligne-montant' }, montant)
+    ]),
     el('button', { class: 'bouton bouton-danger', 'aria-label': 'Supprimer : ' + titre, onclick: onSupprimer }, '✕')
   ]);
 }
 
-function supprimer(liste, id) {
-  if (!confirm('Supprimer cet élément ?')) return;
+async function supprimer(liste, id, description) {
+  const ok = await demanderConfirmation({
+    titre: 'Supprimer cet élément ?', message: description + '\nCette action est définitive.', bouton: 'Supprimer', danger: true
+  });
+  if (!ok) return;
   donnees[liste] = donnees[liste].filter((x) => x.id !== id);
   enregistrerEtAfficher();
+  notifier('C’est fait : élément supprimé');
 }
 
 function afficherHistorique() {
@@ -171,13 +209,16 @@ function afficherHistorique() {
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
   elements.forEach((x) => {
     if (filtreHistorique === 'recharges') {
-      const sous = [dateLisible(x.date), fmtNombre.format(nombre(x.kwh)) + ' kWh', x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
+      const titre = x.type === 'borne' ? 'Borne' : 'Maison';
+      const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
         .filter(Boolean).join(' · ');
-      ul.append(ligne('⚡︎', x.type === 'borne' ? 'Borne' : 'Maison', sous, fmtEuro2.format(coutRecharge(x)), () => supprimer('recharges', x.id)));
+      ul.append(ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
+        () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`)));
     } else {
       const sous = [x.kmSemaine ? fmtNombre.format(x.kmSemaine) + ' km la semaine' : '', x.batterie ? x.batterie + ' %' : '',
         x.autonomie ? x.autonomie + ' km d’autonomie' : ''].filter(Boolean).join(' · ');
-      ul.append(ligne('◷', dateLisible(x.date), sous, fmtNombre.format(x.km) + ' km', () => supprimer('releves', x.id)));
+      ul.append(ligne('◷', dateLisible(x.date), sous, fmtNombre.format(x.km) + ' km',
+        () => ouvrir('dialog-releve', x), () => supprimer('releves', x.id, `Relevé du ${dateLisible(x.date)}.`)));
     }
   });
 }
@@ -188,21 +229,29 @@ function afficherDepenses() {
   const elements = [...donnees.depenses].sort((a, b) => b.date.localeCompare(a.date));
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Aucune dépense pour le moment.')); return; }
   elements.forEach((x) => ul.append(ligne('🔧︎', x.categorie, [dateLisible(x.date), x.description].filter(Boolean).join(' · '),
-    fmtEuro2.format(nombre(x.montant)), () => supprimer('depenses', x.id))));
+    euroOuTiret(nombre(x.montant)), () => ouvrir('dialog-depense', x),
+    () => supprimer('depenses', x.id, `Dépense « ${x.categorie} » du ${dateLisible(x.date)}.`))));
+}
+
+function texteTarif(t) {
+  if (!t || !t.depuis) return 'Aucun tarif borne enregistré.';
+  return `${fmtPrix.format(nombre(t.prix))} €/kWh TTC depuis le ${dateLisible(t.depuis)}` +
+    (t.arrondi ? ' · chaque kWh entamé est facturé' : '');
 }
 
 function afficherReglages() {
   $('#info-export').textContent = donnees.dernierExport
     ? 'Dernier export : ' + dateLisible(donnees.dernierExport.slice(0, 10))
     : 'Aucun export pour le moment.';
+  $('#info-tarif-borne').textContent = texteTarif(tarifObjetA(donnees.tarifs.borne, aujourdhui()));
   const v = donnees.vehicule;
   const c = calculer();
   const lignes = [
     ['Date d’achat', dateLisible(v.dateAchat) || '—'],
-    ['Prix d’acquisition', fmtEuro2.format(c.acquisition)],
-    ['Reprise (information)', fmtEuro2.format(nombre(v.reprise))],
-    ['Reste payé après reprise', fmtEuro2.format(c.acquisition - nombre(v.reprise))],
-    ['Km à l’achat', fmtNombre.format(nombre(v.kmAchat)) + ' km']
+    ['Prix d’acquisition', euroOuTiret(c.acquisition)],
+    ['Reprise (information)', euroOuTiret(nombre(v.reprise))],
+    ['Reste payé après reprise', nombre(v.reprise) ? euroOuTiret(c.acquisition - nombre(v.reprise)) : '—'],
+    ['Km à l’achat', nombre(v.kmAchat) ? fmtNombre.format(nombre(v.kmAchat)) + ' km' : '—']
   ];
   $('#resume-vehicule').replaceChildren(...lignes.flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, val)]));
 }
@@ -219,13 +268,69 @@ function enregistrerEtAfficher() {
   toutAfficher();
 }
 
-/* ---------- 4. Formulaires ---------- */
+/* ---------- 4. Confirmation et message « C'est fait » ---------- */
 
-function ouvrir(id) {
+// Ouvre la fenêtre de confirmation et ATTEND la réponse.
+// "async/await" : la fonction appelante se met en pause jusqu'au clic,
+// puis reçoit true (Confirmer) ou false (Annuler, touche Échap).
+function demanderConfirmation({ titre, message = '', bouton = 'Confirmer', danger = false, annuler = true }) {
+  const dlg = $('#dialog-confirmation');
+  $('#confirmation-titre').textContent = titre;
+  $('#confirmation-message').textContent = message;
+  const ok = $('#confirmation-ok');
+  ok.textContent = bouton;
+  ok.classList.toggle('bouton-rouge', danger);
+  dlg.querySelector('[value="non"]').hidden = !annuler;
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'oui'), { once: true });
+  });
+}
+
+// Simple information (remplace alert()) : un seul bouton « OK ».
+const informer = (titre, message) => demanderConfirmation({ titre, message, bouton: 'OK', annuler: false });
+
+// Petit message en bas de l'écran qui disparaît tout seul.
+let minuteurToast;
+function notifier(texte) {
+  const t = $('#toast');
+  t.textContent = texte;
+  t.hidden = false;
+  clearTimeout(minuteurToast);
+  minuteurToast = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+/* ---------- 5. Formulaires : ajout ET modification ---------- */
+
+// Correspondance fenêtre -> liste de données concernée.
+const LISTE_DU_DIALOG = { 'dialog-recharge': 'recharges', 'dialog-releve': 'releves', 'dialog-depense': 'depenses' };
+// Champs ajoutés à un NOUVEL élément pour garder la forme décrite dans storage.js.
+const CHAMPS_PAR_DEFAUT = { recharges: { note: '' }, releves: {}, depenses: { km: null } };
+
+// element = null : nouvel ajout. element = un objet existant : modification (formulaire prérempli).
+function ouvrir(id, element = null) {
   const dlg = document.getElementById(id);
   const form = dlg.querySelector('form');
   form.reset();
+  form.dataset.idModif = element ? element.id : '';   // mémorise QUI on modifie
+  const titre = form.querySelector('h2');
+  if (titre.dataset.titreAjout) titre.textContent = element ? titre.dataset.titreModif : titre.dataset.titreAjout;
   form.elements.date.value = aujourdhui();
+  if (element) {
+    Object.entries(element).forEach(([cle, val]) => {
+      const champ = form.elements[cle];
+      if (!champ || val === null || val === undefined) return;
+      // Catégorie importée absente de la liste : on l'ajoute, sinon la liste serait vide et l'effacerait.
+      if (champ.tagName === 'SELECT' && ![...champ.options].some((o) => o.value === String(val))) champ.add(new Option(val));
+      champ.value = val;  // les boutons radio "type" marchent aussi
+    });
+  }
+  if (id === 'dialog-tarif') {
+    const t = tarifObjetA(donnees.tarifs.borne, aujourdhui());
+    form.elements.prix.value = t.prix || '';
+    form.elements.arrondi.checked = !!t.arrondi;
+  }
   if (id === 'dialog-recharge') majApercuCout();
   dlg.showModal();
 }
@@ -233,7 +338,35 @@ function ouvrir(id) {
 function majApercuCout() {
   const f = $('#form-recharge');
   const r = { type: f.elements.type.value, date: f.elements.date.value || aujourdhui(), kwh: f.elements.kwh.value, cout: f.elements.cout.value || null };
-  $('#apercu-cout').textContent = f.elements.kwh.value ? 'Coût retenu : ' + fmtEuro2.format(coutRecharge(r)) : '';
+  if (!f.elements.kwh.value) { $('#apercu-cout').textContent = ''; return; }
+  let texte = 'Coût retenu : ' + fmtEuro2.format(coutRecharge(r));
+  const tarif = tarifObjetA(donnees.tarifs[r.type] || [], r.date);
+  if (r.cout === null && tarif.arrondi) {
+    texte += ` (${kwhFactures(r.kwh, tarif)} kWh entamés × ${fmtPrix.format(nombre(tarif.prix))} €)`;
+  }
+  $('#apercu-cout').textContent = texte;
+}
+
+// Logique commune aux 3 formulaires : ajoute, ou remplace après confirmation.
+async function enregistrerFormulaire(e, construire) {
+  e.preventDefault();                  // on garde la fenêtre ouverte pendant la confirmation
+  const form = e.target;
+  const liste = LISTE_DU_DIALOG[form.closest('dialog').id];
+  const idModif = form.dataset.idModif;
+  const objet = construire(form.elements);
+  if (idModif) {
+    const ok = await demanderConfirmation({ titre: 'Enregistrer les modifications ?', message: 'L’ancienne version sera remplacée.', bouton: 'Enregistrer' });
+    if (!ok) return;
+    // String() : le formulaire mémorise l'id en texte, alors qu'un fichier importé peut contenir un id numérique.
+    let trouve = false;
+    donnees[liste] = donnees[liste].map((x) => (String(x.id) === idModif ? (trouve = true, { ...x, ...objet, id: x.id }) : x));
+    if (!trouve) { informer('Modification impossible', 'Cet élément n’existe plus.'); return; }
+  } else {
+    donnees[liste].push({ id: Storage.nouvelId(), ...CHAMPS_PAR_DEFAUT[liste], ...objet });
+  }
+  form.closest('dialog').close();
+  enregistrerEtAfficher();
+  notifier(idModif ? 'C’est fait : modification enregistrée' : 'C’est fait : ajout enregistré');
 }
 
 function brancherFormulaires() {
@@ -241,33 +374,34 @@ function brancherFormulaires() {
   document.querySelectorAll('[data-fermer]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
   $('#form-recharge').addEventListener('input', majApercuCout);
 
-  $('#form-recharge').addEventListener('submit', (e) => {
-    const f = e.target.elements;
-    donnees.recharges.push({
-      id: Storage.nouvelId(), date: f.date.value, type: f.type.value, kwh: nombre(f.kwh.value),
-      cout: f.cout.value === '' ? null : nombre(f.cout.value), km: f.km.value ? nombre(f.km.value) : null, note: ''
-    });
-    enregistrerEtAfficher();
-  });
+  $('#form-recharge').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
+    date: f.date.value, type: f.type.value, kwh: nombre(f.kwh.value),
+    cout: f.cout.value === '' ? null : nombre(f.cout.value), km: f.km.value ? nombre(f.km.value) : null
+  })));
 
-  $('#form-releve').addEventListener('submit', (e) => {
-    const f = e.target.elements;
-    donnees.releves.push({
-      id: Storage.nouvelId(), date: f.date.value, km: nombre(f.km.value),
-      kmSemaine: f.kmSemaine.value ? nombre(f.kmSemaine.value) : null,
-      batterie: f.batterie.value ? nombre(f.batterie.value) : null,
-      autonomie: f.autonomie.value ? nombre(f.autonomie.value) : null
-    });
-    enregistrerEtAfficher();
-  });
+  $('#form-releve').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
+    date: f.date.value, km: nombre(f.km.value),
+    kmSemaine: f.kmSemaine.value ? nombre(f.kmSemaine.value) : null,
+    batterie: f.batterie.value ? nombre(f.batterie.value) : null,
+    autonomie: f.autonomie.value ? nombre(f.autonomie.value) : null
+  })));
 
-  $('#form-depense').addEventListener('submit', (e) => {
+  $('#form-depense').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
+    date: f.date.value, categorie: f.categorie.value, description: f.description.value.trim(), montant: nombre(f.montant.value)
+  })));
+
+  // Nouveau tarif borne : ajouté à l'historique des tarifs (l'ancien reste valable avant sa date).
+  $('#form-tarif').addEventListener('submit', async (e) => {
+    e.preventDefault();
     const f = e.target.elements;
-    donnees.depenses.push({
-      id: Storage.nouvelId(), date: f.date.value, categorie: f.categorie.value,
-      description: f.description.value.trim(), montant: nombre(f.montant.value), km: null
-    });
+    const tarif = { depuis: f.date.value, prix: nombre(f.prix.value) };
+    if (f.arrondi.checked) tarif.arrondi = true;
+    const ok = await demanderConfirmation({ titre: 'Enregistrer ce tarif ?', message: texteTarif(tarif) + '.', bouton: 'Enregistrer' });
+    if (!ok) return;
+    donnees.tarifs.borne = donnees.tarifs.borne.filter((t) => t.depuis !== tarif.depuis).concat(tarif);
+    e.target.closest('dialog').close();
     enregistrerEtAfficher();
+    notifier('C’est fait : tarif enregistré');
   });
 
   document.querySelectorAll('.filtre').forEach((b) => b.addEventListener('click', () => {
@@ -276,7 +410,7 @@ function brancherFormulaires() {
   }));
 }
 
-/* ---------- 5. Réglages : export, import, photo ---------- */
+/* ---------- 6. Réglages : export, import, photo ---------- */
 
 function brancherReglages() {
   $('#btn-exporter').addEventListener('click', () => {
@@ -286,6 +420,7 @@ function brancherReglages() {
     const a = el('a', { href: URL.createObjectURL(blob), download: `suivi-r5-${aujourdhui()}.json` });
     document.body.append(a); a.click(); a.remove();
     toutAfficher();
+    notifier('C’est fait : sauvegarde exportée');
   });
 
   $('#input-import').addEventListener('change', async (e) => {
@@ -293,21 +428,32 @@ function brancherReglages() {
     if (!fichier) return;
     try {
       const nouvelles = Storage.importerTexte(await fichier.text());
-      if (!confirm(`Importer ${nouvelles.recharges.length} recharges et ${nouvelles.releves.length} relevés ? Les données actuelles de cet appareil seront remplacées.`)) return;
+      const ok = await demanderConfirmation({
+        titre: 'Remplacer les données ?',
+        message: `Importer ${nouvelles.recharges.length} recharges et ${nouvelles.releves.length} relevés. Les données actuelles de cet appareil seront remplacées.`,
+        bouton: 'Importer', danger: true
+      });
+      if (!ok) return;
       donnees = nouvelles;
       enregistrerEtAfficher();
       location.hash = '#accueil';
+      notifier('C’est fait : données importées');
     } catch (err) {
-      alert('Import impossible : ' + err.message);
+      informer('Import impossible', err.message);
     } finally {
       e.target.value = '';
     }
   });
 
   // Photo : réduite à 1600 px de large pour ne pas saturer le stockage du navigateur.
-  $('#input-photo').addEventListener('change', (e) => {
+  $('#input-photo').addEventListener('change', async (e) => {
     const fichier = e.target.files[0];
+    e.target.value = '';
     if (!fichier) return;
+    if (Storage.chargerPhoto()) {
+      const ok = await demanderConfirmation({ titre: 'Remplacer la photo ?', message: 'La photo actuelle sera remplacée sur cet appareil.', bouton: 'Remplacer' });
+      if (!ok) return;
+    }
     const img = new Image();
     img.onload = () => {
       const echelle = Math.min(1, 1600 / img.width);
@@ -317,20 +463,38 @@ function brancherReglages() {
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
       try {
         Storage.sauvegarderPhoto(canvas.toDataURL('image/jpeg', 0.82));
+        Storage.sauvegarderCadrage(null);   // nouvelle photo : cadrage remis par défaut
         afficherAccueil();
+        notifier('C’est fait : photo enregistrée');
       } catch (err) {
-        alert('Photo trop lourde pour être enregistrée.');
+        informer('Photo trop lourde', 'Elle n’a pas pu être enregistrée. Essaie une photo plus petite.');
       }
       URL.revokeObjectURL(img.src);
     };
     img.src = URL.createObjectURL(fichier);
-    e.target.value = '';
   });
 
-  $('#btn-supprimer-photo').addEventListener('click', () => { Storage.supprimerPhoto(); afficherAccueil(); });
+  $('#btn-supprimer-photo').addEventListener('click', async () => {
+    if (!Storage.chargerPhoto()) { notifier('Aucune photo personnelle à retirer'); return; }
+    const ok = await demanderConfirmation({ titre: 'Retirer la photo ?', message: 'L’accueil reprendra l’illustration par défaut.', bouton: 'Retirer', danger: true });
+    if (!ok) return;
+    Storage.supprimerPhoto();
+    Storage.sauvegarderCadrage(null);
+    afficherAccueil();
+    notifier('C’est fait : photo retirée');
+  });
+
+  // Cadrage : "input" = pendant le glissement (aperçu en direct), "change" = au lâcher (message).
+  ['#cadrage-x', '#cadrage-y'].forEach((sel) => {
+    $(sel).addEventListener('input', () => {
+      Storage.sauvegarderCadrage({ x: nombre($('#cadrage-x').value), y: nombre($('#cadrage-y').value) });
+      afficherPhoto();
+    });
+    $(sel).addEventListener('change', () => notifier('C’est fait : cadrage enregistré'));
+  });
 }
 
-/* ---------- 6. Navigation et démarrage ---------- */
+/* ---------- 7. Navigation et démarrage ---------- */
 
 function naviguer() {
   const ecran = (location.hash || '#accueil').slice(1);
@@ -345,6 +509,7 @@ function naviguer() {
 }
 
 window.addEventListener('hashchange', naviguer);
+$('#version-appli').textContent = VERSION_APPLI;
 brancherFormulaires();
 brancherReglages();
 toutAfficher();

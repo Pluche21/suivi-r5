@@ -125,29 +125,50 @@
           </label>
           <button class="bouton" id="btn-supprimer-photo">Retirer la photo</button>
         </div>
+        <div class="cadrage" id="bloc-cadrage">
+          <label>Cadrage gauche ↔ droite <input type="range" id="cadrage-x" min="0" max="100" step="any"></label>
+          <label>Cadrage haut ↕ bas <input type="range" id="cadrage-y" min="0" max="100" step="any"></label>
+          <p class="detail">L'accueil se met à jour en direct.</p>
+          <div class="hero hero-apercu" id="hero-apercu" aria-hidden="true"></div>
+        </div>
+      </div>
+
+      <div class="carte bloc">
+        <h2>Tarif borne (travail)</h2>
+        <p class="detail" id="info-tarif-borne"></p>
+        <div class="actions-ligne">
+          <button class="bouton" data-ouvrir="dialog-tarif">Nouveau tarif borne</button>
+        </div>
+        <p class="detail">Un nouveau tarif s'applique à partir de sa date ; les recharges plus anciennes gardent l'ancien.</p>
       </div>
 
       <div class="carte bloc">
         <h2>Véhicule</h2>
         <dl class="resume" id="resume-vehicule"></dl>
-        <p class="detail">Modification détaillée du véhicule et des tarifs : version 2. En attendant, ces valeurs viennent du fichier importé.</p>
+        <p class="detail">Modification détaillée du véhicule et du tarif maison : version 2. En attendant, ces valeurs viennent du fichier importé.</p>
       </div>
     </section>
+
+    <!-- Pied de page : visible sur tous les écrans -->
+    <footer class="pied">
+      <span>Suivi R5 · version <span id="version-appli"></span></span>
+      <span>Données enregistrées sur cet appareil uniquement</span>
+    </footer>
   </main>
 </div>
 
 <!-- ============ FORMULAIRES (fenêtres) ============ -->
 <dialog id="dialog-recharge">
   <form method="dialog" id="form-recharge">
-    <h2>Nouvelle recharge</h2>
+    <h2 data-titre-ajout="Nouvelle recharge" data-titre-modif="Modifier la recharge">Nouvelle recharge</h2>
     <div class="champ-type" role="radiogroup" aria-label="Type de recharge">
-      <label><input type="radio" name="type" value="borne" checked> Borne</label>
+      <label><input type="radio" name="type" value="borne" checked required> Borne</label>
       <label><input type="radio" name="type" value="maison"> Maison</label>
     </div>
     <label>Date <input type="date" name="date" required></label>
-    <label>Énergie (kWh) <input type="number" name="kwh" step="0.01" min="0" inputmode="decimal" required></label>
-    <label>Kilométrage au compteur <input type="number" name="km" step="1" min="0" inputmode="numeric"></label>
-    <label>Coût (€) <input type="number" name="cout" step="0.01" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
+    <label>Énergie (kWh) <input type="number" name="kwh" step="any" min="0" inputmode="decimal" required></label>
+    <label>Kilométrage au compteur <input type="number" name="km" step="any" min="0" inputmode="numeric"></label>
+    <label>Coût (€) <input type="number" name="cout" step="any" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
     <p class="detail" id="apercu-cout"></p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
@@ -158,12 +179,12 @@
 
 <dialog id="dialog-releve">
   <form method="dialog" id="form-releve">
-    <h2>Relevé du lundi</h2>
+    <h2 data-titre-ajout="Relevé du lundi" data-titre-modif="Modifier le relevé">Relevé du lundi</h2>
     <label>Date <input type="date" name="date" required></label>
-    <label>Kilométrage total <input type="number" name="km" step="1" min="0" inputmode="numeric" required></label>
-    <label>Km de la semaine (compteur journalier) <input type="number" name="kmSemaine" step="0.1" min="0" inputmode="decimal"></label>
-    <label>Batterie (%) <input type="number" name="batterie" step="1" min="0" max="100" inputmode="numeric"></label>
-    <label>Autonomie affichée (km) <input type="number" name="autonomie" step="1" min="0" inputmode="numeric"></label>
+    <label>Kilométrage total <input type="number" name="km" step="any" min="0" inputmode="numeric" required></label>
+    <label>Km de la semaine (compteur journalier) <input type="number" name="kmSemaine" step="any" min="0" inputmode="decimal"></label>
+    <label>Batterie (%) <input type="number" name="batterie" step="any" min="0" max="100" inputmode="numeric"></label>
+    <label>Autonomie affichée (km) <input type="number" name="autonomie" step="any" min="0" inputmode="numeric"></label>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
@@ -173,7 +194,7 @@
 
 <dialog id="dialog-depense">
   <form method="dialog" id="form-depense">
-    <h2>Nouvelle dépense</h2>
+    <h2 data-titre-ajout="Nouvelle dépense" data-titre-modif="Modifier la dépense">Nouvelle dépense</h2>
     <label>Date <input type="date" name="date" required></label>
     <label>Catégorie
       <select name="categorie">
@@ -182,13 +203,41 @@
       </select>
     </label>
     <label>Description <input type="text" name="description" maxlength="80"></label>
-    <label>Montant TTC (€) <input type="number" name="montant" step="0.01" min="0" inputmode="decimal" required></label>
+    <label>Montant TTC (€) <input type="number" name="montant" step="any" min="0" inputmode="decimal" required></label>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
     </div>
   </form>
 </dialog>
+
+<dialog id="dialog-tarif">
+  <form method="dialog" id="form-tarif">
+    <h2>Nouveau tarif borne</h2>
+    <label>Applicable à partir du <input type="date" name="date" required></label>
+    <label>Prix TTC (€/kWh) <input type="number" name="prix" step="any" min="0" inputmode="decimal" required></label>
+    <label class="case"><input type="checkbox" name="arrondi"> Chaque kWh entamé est facturé (ex. 11,02 kWh = 12 kWh payés)</label>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Fenêtre de confirmation commune à toute l'appli (remplace confirm() du navigateur) -->
+<dialog id="dialog-confirmation" class="dialog-confirmation">
+  <form method="dialog">
+    <h2 id="confirmation-titre"></h2>
+    <p class="detail" id="confirmation-message"></p>
+    <div class="actions-dialog">
+      <button type="submit" class="bouton" value="non">Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="oui" id="confirmation-ok">Confirmer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Petit message temporaire « C'est fait » -->
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <!-- Ordre important : storage.js d'abord, car app.js l'utilise -->
 <script src="storage.js"></script>

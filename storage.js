@@ -10,6 +10,7 @@
 const Storage = (() => {
   const CLE_DONNEES = 'suivi-r5:donnees';
   const CLE_PHOTO = 'suivi-r5:photo'; // la photo reste à part : jamais exportée
+  const CLE_CADRAGE = 'suivi-r5:cadrage'; // position de la photo, reste aussi sur l'appareil
   const VERSION_SCHEMA = 1;           // à incrémenter si la structure change
 
   // Structure vide : c'est le "plan" de toutes les données de l'appli.
@@ -32,7 +33,7 @@ const Storage = (() => {
       depenses: [],        // { id, date, categorie, description, montant, km }
       tarifs: {
         maison: [],        // { depuis: AAAA-MM-JJ, prix: €/kWh }
-        borne: [],         // { depuis: AAAA-MM-JJ, prix: €/kWh }
+        borne: [],         // { depuis: AAAA-MM-JJ, prix: €/kWh, arrondi?: true si chaque kWh entamé est facturé }
         gazole: []         // { mois: AAAA-MM, prix: €/L }
       },
       reglages: {
@@ -101,9 +102,18 @@ const Storage = (() => {
   function sauvegarderPhoto(dataUrl) { localStorage.setItem(CLE_PHOTO, dataUrl); }
   function supprimerPhoto() { localStorage.removeItem(CLE_PHOTO); }
 
+  // Cadrage de la photo : { x, y } en % (50/62 = réglage d'origine). null = remise par défaut.
+  function chargerCadrage() {
+    try { return { x: 50, y: 62, ...JSON.parse(localStorage.getItem(CLE_CADRAGE) || '{}') }; }
+    catch (e) { return { x: 50, y: 62 }; }
+  }
+  function sauvegarderCadrage(c) {
+    if (c) localStorage.setItem(CLE_CADRAGE, JSON.stringify(c)); else localStorage.removeItem(CLE_CADRAGE);
+  }
+
   return {
     charger, sauvegarder, nouvelId, donneesVides,
     exporterTexte, importerTexte,
-    chargerPhoto, sauvegarderPhoto, supprimerPhoto
+    chargerPhoto, sauvegarderPhoto, supprimerPhoto, chargerCadrage, sauvegarderCadrage
   };
 })();
