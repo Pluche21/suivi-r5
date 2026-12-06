@@ -26,4 +26,5 @@ par rapport à une voiture diesel.
 
 - **v1** : Accueil, recharges, relevés hebdomadaires, dépenses, import / export JSON, photo.
 - **v1.1** : modification des saisies, fenêtres de confirmation et message « C'est fait », tarif borne au kWh entamé, décimales libres, centrage grand écran, pied de page, cadrage de la photo.
+- **v1.2** : listes Recharges, Relevés et Dépenses regroupées par mois (sections repliables avec totaux), catégorie de dépense « Financement » comptée à part de l'entretien.
 - **v2 (à venir)** : statistiques et graphiques, saisie des tarifs et du véhicule, bilan de revente.

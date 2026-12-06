@@ -10,7 +10,7 @@
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '1.1';
+const VERSION_APPLI = '1.2';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -29,6 +29,14 @@ const nombre = (v) => { const n = parseFloat(String(v).replace(',', '.')); retur
 // Seuil : 0,50 € pour le format sans centimes (sinon 0,30 € s'afficherait « 0 € »), 0,005 € sinon.
 const euroOuTiret = (n, fmt = fmtEuro2) => (Number.isFinite(n) && Math.abs(n) >= (fmt === fmtEuro ? 0.5 : 0.005) ? fmt.format(n) : '—');
 const dateLisible = (iso) => iso ? fmtDate.format(new Date(iso + 'T12:00:00')) : '';
+const fmtMois = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
+// '2026-12' -> 'Décembre 2026'
+const moisLisible = (m) => { const t = fmtMois.format(new Date(m + '-15T12:00:00')); return t.charAt(0).toUpperCase() + t.slice(1); };
+// 1 -> '1 recharge', 3 -> '3 recharges'
+const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
+// Catégorie de dépense comptée à part de l'entretien (intérêts de l'avance PEE, frais de crédit...).
+const CATEGORIE_FINANCEMENT = 'Financement';
+const estFinancement = (x) => x.categorie === CATEGORIE_FINANCEMENT;
 
 // Crée un élément HTML sans jamais interpréter de texte comme du code (sécurité).
 function el(tag, props = {}, enfants = []) {
@@ -114,7 +122,8 @@ function calculer(d = donnees) {
   const v = d.vehicule;
   const energie = d.recharges.reduce((s, r) => s + coutRecharge(r, d), 0);
   const kwh = d.recharges.reduce((s, r) => s + nombre(r.kwh), 0);
-  const entretien = d.depenses.reduce((s, x) => s + nombre(x.montant), 0);
+  const entretien = d.depenses.filter((x) => !estFinancement(x)).reduce((s, x) => s + nombre(x.montant), 0);
+  const financement = d.depenses.filter(estFinancement).reduce((s, x) => s + nombre(x.montant), 0);
   const pts = pointsKm(d);
   const kmActuel = pts.length ? Math.max(...pts.map((p) => p.km)) : 0;
   const kmParcourus = Math.max(0, kmActuel - nombre(v.kmAchat));
@@ -124,9 +133,9 @@ function calculer(d = donnees) {
   const acquisition = prixAcquisition(v);
   const revente = v.revente ? nombre(v.revente.prix) : 0;
   return {
-    energie, kwh, entretien, kmActuel, kmParcourus, diesel, acquisition, revente,
+    energie, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
     economie: diesel - energie,
-    coutTotal: acquisition - revente + energie + entretien,
+    coutTotal: acquisition - revente + energie + entretien + financement,
     cout100: kmParcourus > 0 ? energie / kmParcourus * 100 : 0,
     conso100: kmParcourus > 0 ? kwh / kmParcourus * 100 : 0
   };
@@ -146,8 +155,10 @@ function afficherAccueil() {
     ? `Depuis le ${dateLisible(v.dateAchat)} · diesel ${fmtNombre.format(donnees.reglages.consoDiesel)} L/100 km`
     : 'Importe tes données dans Réglages pour commencer.';
   $('#kpi-cout-total').textContent = aDesDonnees ? euroOuTiret(c.coutTotal, fmtEuro) : '—';
+  // La ligne « financement » n'apparaît que s'il y a des intérêts saisis (inutile d'afficher « — » sinon).
   $('#kpi-cout-total-detail').textContent =
-    `achat ${euroOuTiret(c.acquisition, fmtEuro)} · énergie ${euroOuTiret(c.energie)} · entretien ${euroOuTiret(c.entretien)}`;
+    `achat ${euroOuTiret(c.acquisition, fmtEuro)} · énergie ${euroOuTiret(c.energie)} · entretien ${euroOuTiret(c.entretien)}` +
+    (c.financement ? ` · financement ${euroOuTiret(c.financement)}` : '');
   $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
@@ -201,26 +212,86 @@ async function supprimer(liste, id, description) {
   notifier('C’est fait : élément supprimé');
 }
 
+/* Regroupement par mois : chaque mois est une section repliable (<details>/<summary>, natif HTML).
+   Le mois le plus récent est ouvert par défaut ; ensuite on retient ce que l'utilisateur ouvre ou ferme
+   (en mémoire seulement), pour qu'une modification ne referme pas le mois sur lequel il travaille. */
+const moisOuverts = {};   // ex. { 'recharges:2026-11': true }
+
+// elements : déjà triés du plus récent au plus ancien. Renvoie [['2026-12', [...]], ['2026-11', [...]], ...]
+function grouperParMois(elements) {
+  const groupes = new Map();
+  elements.forEach((x) => {
+    const m = String(x.date || '').slice(0, 7) || 'sans-date';
+    if (!groupes.has(m)) groupes.set(m, []);
+    groupes.get(m).push(x);
+  });
+  return [...groupes];
+}
+
+// Remplit une liste <ul> avec une section par mois.
+// resume(mois, items) -> texte du résumé ; versLigne(item) -> <li> d'une saisie.
+function afficherParMois(ul, cle, elements, resume, versLigne) {
+  grouperParMois(elements).forEach(([mois, items], i) => {
+    const id = cle + ':' + mois;
+    const ouvert = id in moisOuverts ? moisOuverts[id] : i === 0;
+    const details = el('details', { class: 'mois' }, [
+      el('summary', {}, [
+        el('span', { class: 'mois-nom' }, mois === 'sans-date' ? 'Sans date' : moisLisible(mois)),
+        el('span', { class: 'mois-resume' }, resume(mois, items))
+      ]),
+      el('ul', { class: 'liste' }, items.map(versLigne))
+    ]);
+    details.open = ouvert;
+    details.addEventListener('toggle', () => { moisOuverts[id] = details.open; });
+    ul.append(el('li', {}, details));
+  });
+}
+
+// Recharges : nombre · kWh · coût du mois
+const resumeRecharges = (mois, items) => [pluriel(items.length, 'recharge'),
+  fmtNombre.format(items.reduce((s, r) => s + nombre(r.kwh), 0)) + ' kWh',
+  euroOuTiret(items.reduce((s, r) => s + coutRecharge(r), 0))].join(' · ');
+
+// Relevés : km parcourus dans le mois (même estimation que le calcul diesel, voir kmParMois).
+// kmMois est calculé une seule fois par affichage, puis passé ici.
+const resumeReleves = (kmMois) => (mois, items) => {
+  const km = kmMois[mois] || 0;
+  return [pluriel(items.length, 'relevé'), km ? '≈ ' + fmtNombre.format(Math.round(km)) + ' km' : ''].filter(Boolean).join(' · ');
+};
+
+// Dépenses : nombre · total du mois
+const resumeDepenses = (mois, items) =>
+  [pluriel(items.length, 'dépense'), euroOuTiret(items.reduce((s, x) => s + nombre(x.montant), 0))].join(' · ');
+
+function ligneRecharge(x) {
+  const titre = x.type === 'borne' ? 'Borne' : 'Maison';
+  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
+    .filter(Boolean).join(' · ');
+  return ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
+    () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`));
+}
+
+function ligneReleve(x) {
+  const sous = [x.kmSemaine ? fmtNombre.format(x.kmSemaine) + ' km la semaine' : '', x.batterie ? x.batterie + ' %' : '',
+    x.autonomie ? x.autonomie + ' km d’autonomie' : ''].filter(Boolean).join(' · ');
+  return ligne('◷', dateLisible(x.date), sous, fmtNombre.format(x.km) + ' km',
+    () => ouvrir('dialog-releve', x), () => supprimer('releves', x.id, `Relevé du ${dateLisible(x.date)}.`));
+}
+
+function ligneDepense(x) {
+  return ligne(estFinancement(x) ? '%' : '🔧︎', x.categorie, [dateLisible(x.date), x.description].filter(Boolean).join(' · '),
+    euroOuTiret(nombre(x.montant)), () => ouvrir('dialog-depense', x),
+    () => supprimer('depenses', x.id, `Dépense « ${x.categorie} » du ${dateLisible(x.date)}.`));
+}
+
 function afficherHistorique() {
   const ul = $('#liste-historique');
   ul.replaceChildren();
   document.querySelectorAll('.filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
   const elements = [...donnees[filtreHistorique]].sort((a, b) => b.date.localeCompare(a.date));
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
-  elements.forEach((x) => {
-    if (filtreHistorique === 'recharges') {
-      const titre = x.type === 'borne' ? 'Borne' : 'Maison';
-      const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
-        .filter(Boolean).join(' · ');
-      ul.append(ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
-        () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`)));
-    } else {
-      const sous = [x.kmSemaine ? fmtNombre.format(x.kmSemaine) + ' km la semaine' : '', x.batterie ? x.batterie + ' %' : '',
-        x.autonomie ? x.autonomie + ' km d’autonomie' : ''].filter(Boolean).join(' · ');
-      ul.append(ligne('◷', dateLisible(x.date), sous, fmtNombre.format(x.km) + ' km',
-        () => ouvrir('dialog-releve', x), () => supprimer('releves', x.id, `Relevé du ${dateLisible(x.date)}.`)));
-    }
-  });
+  if (filtreHistorique === 'recharges') afficherParMois(ul, 'recharges', elements, resumeRecharges, ligneRecharge);
+  else afficherParMois(ul, 'releves', elements, resumeReleves(kmParMois()), ligneReleve);
 }
 
 function afficherDepenses() {
@@ -228,9 +299,7 @@ function afficherDepenses() {
   ul.replaceChildren();
   const elements = [...donnees.depenses].sort((a, b) => b.date.localeCompare(a.date));
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Aucune dépense pour le moment.')); return; }
-  elements.forEach((x) => ul.append(ligne('🔧︎', x.categorie, [dateLisible(x.date), x.description].filter(Boolean).join(' · '),
-    euroOuTiret(nombre(x.montant)), () => ouvrir('dialog-depense', x),
-    () => supprimer('depenses', x.id, `Dépense « ${x.categorie} » du ${dateLisible(x.date)}.`))));
+  afficherParMois(ul, 'depenses', elements, resumeDepenses, ligneDepense);
 }
 
 function texteTarif(t) {
