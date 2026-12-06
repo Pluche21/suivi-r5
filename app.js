@@ -95,8 +95,6 @@ function pointsKm(d = donnees) {
   if (d.vehicule.dateAchat && d.vehicule.kmAchat) pts.push({ date: d.vehicule.dateAchat, km: nombre(d.vehicule.kmAchat) });
   d.releves.forEach((r) => r.km && pts.push({ date: r.date, km: nombre(r.km) }));
   d.recharges.forEach((r) => r.km && pts.push({ date: r.date, km: nombre(r.km) }));
-  // Le kilométrage final saisi à la vente (v2.1) compte aussi.
-  if (d.vehicule.revente && d.vehicule.revente.date && d.vehicule.revente.km) pts.push({ date: d.vehicule.revente.date, km: nombre(d.vehicule.revente.km) });
   return pts.sort((a, b) => a.date.localeCompare(b.date) || a.km - b.km);
 }
 
@@ -136,7 +134,10 @@ function calculer(d = donnees) {
   const entretien = d.depenses.filter((x) => !estFinancement(x)).reduce((s, x) => s + nombre(x.montant), 0);
   const financement = d.depenses.filter(estFinancement).reduce((s, x) => s + nombre(x.montant), 0);
   const pts = pointsKm(d);
-  const kmActuel = pts.length ? Math.max(...pts.map((p) => p.km)) : 0;
+  // Le km final de la vente compte pour le kilométrage actuel, mais PAS pour la répartition mensuelle
+  // (sinon les km entre le dernier relevé et la vente seraient comptés comme du diesel économisé).
+  const kmVente = v.revente ? nombre(v.revente.km) : 0;
+  const kmActuel = Math.max(0, kmVente, ...pts.map((p) => p.km));
   const kmParcourus = Math.max(0, kmActuel - nombre(v.kmAchat));
   const parMois = kmParMois(d);
   const conso = nombre(d.reglages.consoDiesel);
@@ -408,7 +409,7 @@ function barresVerticales(conteneur, colonnes, messageVide) {
       el('span', { class: 'barre-valeur' }, c.texte),
       // 82 % maximum : laisse la place au montant écrit au-dessus de la plus haute barre
       el('span', { class: 'barre-pile', style: `height:${total / max * 82}%` },
-        c.segments.filter((x) => x.valeur > 0).map((x) => el('i', { class: x.classe, style: `flex-grow:${x.valeur}` }))),
+        c.segments.filter((x) => x.valeur > 0).map((x) => el('i', { class: x.classe, style: `flex:${x.valeur} 1 0` }))),
       el('span', { class: 'barre-etiquette' }, c.etiquette)
     ]);
   }));
@@ -437,7 +438,8 @@ function afficherStats() {
         el('i', { class: 'trait-diesel', style: `width:${m.diesel / maxGain * 100}%` }),
         el('i', { class: 'trait-borne', style: `width:${m.electrique / maxGain * 100}%` })
       ]),
-      el('span', { class: 'gain-mois-valeur' + (m.gain < 0 ? ' negatif' : '') }, (m.gain >= 0.5 ? '+' : '') + euroOuTiret(m.gain, fmtEuro))
+      el('span', { class: 'gain-mois-valeur' + (Math.round(m.gain) < 0 ? ' negatif' : '') },
+        (Math.round(m.gain) > 0 ? '+' : '') + (Math.round(m.gain) === 0 ? '0 €' : euroOuTiret(m.gain, fmtEuro)))
     ];
   }) : [el('p', { class: 'vide' }, 'Pas encore assez de kilomètres ni de recharges.')]));
 
@@ -476,8 +478,8 @@ function afficherStats() {
   const totalKwh = kwhBorne + kwhMaison;
   const pct = (x) => Math.round(x / totalKwh * 100);
   $('#stats-repartition').replaceChildren(...(totalKwh > 0 ? [
-    el('i', { class: 'trait-borne', style: `flex-grow:${kwhBorne}` }),
-    el('i', { class: 'trait-maison', style: `flex-grow:${kwhMaison}` })
+    el('i', { class: 'trait-borne', style: `flex:${kwhBorne} 1 0` }),
+    el('i', { class: 'trait-maison', style: `flex:${kwhMaison} 1 0` })
   ] : []));
   $('#stats-repartition').hidden = !(totalKwh > 0);
   $('#stats-repartition-legende').replaceChildren(...(totalKwh > 0 ? [
@@ -523,7 +525,7 @@ function afficherRevente() {
     [vendue ? 'Revente' : 'Revente estimée', prix ? '−' + euroOuTiret(prix) : 'non renseignée', prix ? 'poste-gain' : 'poste-vide'],
     ['Coût net de détention', prix ? euroOuTiret(net) : '—', 'poste-total'],
     ['Au km', prix && c.kmParcourus ? euroOuTiret(net / c.kmParcourus) : '—', ''],
-    ['Économie diesel (déjà incluse)', euroOuTiret(c.economie), 'poste-gain']
+    ['Économie vs diesel (information)', euroOuTiret(c.economie), 'poste-gain']
   ];
   $('#revente-bilan').replaceChildren(...lignes.map(([titre, montant, classe]) =>
     el('div', { class: 'poste ' + classe }, [el('dt', {}, titre), el('dd', {}, montant)])));
@@ -952,12 +954,12 @@ const euroParam = (n) => (n === null || n === undefined || n === '' ? '—' : fm
 const PARAMETRES = {
   nom:          { objet: 'vehicule', libelle: 'Nom affiché', type: 'text', afficher: (x) => x || '—' },
   dateAchat:    { objet: 'vehicule', libelle: 'Date d’achat', type: 'date', afficher: (x) => dateLisible(x) || '—' },
-  prixVehicule: { objet: 'vehicule', libelle: 'Prix du véhicule', unite: '€', afficher: euroParam },
+  prixVehicule: { objet: 'vehicule', libelle: 'Prix du véhicule', unite: '€', obligatoire: true, afficher: euroParam },
   remise:       { objet: 'vehicule', libelle: 'Remise commerciale', unite: '€', aide: 'Déduite du prix d’acquisition.', afficher: euroParam },
   aides:        { objet: 'vehicule', libelle: 'Aides (bonus, prime)', unite: '€', aide: 'Déduites du prix d’acquisition.', afficher: euroParam },
   carteGrise:   { objet: 'vehicule', libelle: 'Carte grise', unite: '€', aide: 'Ajoutée au prix d’acquisition.', afficher: euroParam },
   reprise:      { objet: 'vehicule', libelle: 'Reprise (information)', unite: '€', aide: 'Affichée pour information, non déduite du coût.', afficher: euroParam },
-  kmAchat:      { objet: 'vehicule', libelle: 'Km à l’achat', unite: 'km', afficher: (x) => (nombre(x) ? fmtNombre.format(nombre(x)) + ' km' : '—') },
+  kmAchat:      { objet: 'vehicule', libelle: 'Km à l’achat', unite: 'km', obligatoire: true, afficher: (x) => (nombre(x) ? fmtNombre.format(nombre(x)) + ' km' : '—') },
   batterie:     { objet: 'vehicule', libelle: 'Batterie', unite: 'kWh', facultatif: true, aide: 'Facultatif : laisse vide si tu ne la connais pas.',
                   afficher: (x) => (nombre(x) ? fmtNombre.format(nombre(x)) + ' kWh' : '—') },
   reventeEstimee: { objet: 'vehicule', libelle: 'Prix de revente estimé', unite: '€', facultatif: true,
