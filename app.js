@@ -28,7 +28,12 @@ const nombre = (v) => { const n = parseFloat(String(v).replace(',', '.')); retur
 // Un montant nul ou absent s'affiche « — » plutôt que « 0 € » (plus honnête : on ne sait pas encore).
 // Seuil : 0,50 € pour le format sans centimes (sinon 0,30 € s'afficherait « 0 € »), 0,005 € sinon.
 const euroOuTiret = (n, fmt = fmtEuro2) => (Number.isFinite(n) && Math.abs(n) >= (fmt === fmtEuro ? 0.5 : 0.005) ? fmt.format(n) : '—');
-const dateLisible = (iso) => iso ? fmtDate.format(new Date(iso + 'T12:00:00')) : '';
+// Date mal formée (fichier importé) : affichée telle quelle plutôt que de bloquer tout l'écran.
+const dateLisible = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso + 'T12:00:00');
+  return Number.isNaN(d.getTime()) ? String(iso) : fmtDate.format(d);
+};
 const fmtMois = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 // '2026-12' -> 'Décembre 2026'
 const moisLisible = (m) => { const t = fmtMois.format(new Date(m + '-15T12:00:00')); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -158,7 +163,7 @@ function afficherAccueil() {
   // La ligne « financement » n'apparaît que s'il y a des intérêts saisis (inutile d'afficher « — » sinon).
   $('#kpi-cout-total-detail').textContent =
     `achat ${euroOuTiret(c.acquisition, fmtEuro)} · énergie ${euroOuTiret(c.energie)} · entretien ${euroOuTiret(c.entretien)}` +
-    (c.financement ? ` · financement ${euroOuTiret(c.financement)}` : '');
+    (Math.abs(c.financement) >= 0.005 ? ` · financement ${euroOuTiret(c.financement)}` : '');
   $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
@@ -215,17 +220,21 @@ async function supprimer(liste, id, description) {
 /* Regroupement par mois : chaque mois est une section repliable (<details>/<summary>, natif HTML).
    Le mois le plus récent est ouvert par défaut ; ensuite on retient ce que l'utilisateur ouvre ou ferme
    (en mémoire seulement), pour qu'une modification ne referme pas le mois sur lequel il travaille. */
-const moisOuverts = {};   // ex. { 'recharges:2026-11': true }
+const moisOuverts = {};   // ex. { 'recharges:2026-10': true }
+// Tri du plus récent au plus ancien, sans planter si une date manque (fichier importé incomplet).
+const parDateDecroissante = (a, b) => String(b.date || '').localeCompare(String(a.date || ''));
 
 // elements : déjà triés du plus récent au plus ancien. Renvoie [['2026-12', [...]], ['2026-11', [...]], ...]
 function grouperParMois(elements) {
   const groupes = new Map();
   elements.forEach((x) => {
-    const m = String(x.date || '').slice(0, 7) || 'sans-date';
-    if (!groupes.has(m)) groupes.set(m, []);
-    groupes.get(m).push(x);
+    const m = String(x.date || '').slice(0, 7);
+    const cle = /^\d{4}-\d{2}$/.test(m) ? m : 'sans-date';   // date absente ou mal formée : groupe à part
+    if (!groupes.has(cle)) groupes.set(cle, []);
+    groupes.get(cle).push(x);
   });
-  return [...groupes];
+  // Le groupe « Sans date » passe toujours en dernier.
+  return [...groupes].sort(([a], [b]) => (a === 'sans-date') - (b === 'sans-date'));
 }
 
 // Remplit une liste <ul> avec une section par mois.
@@ -233,7 +242,8 @@ function grouperParMois(elements) {
 function afficherParMois(ul, cle, elements, resume, versLigne) {
   grouperParMois(elements).forEach(([mois, items], i) => {
     const id = cle + ':' + mois;
-    const ouvert = id in moisOuverts ? moisOuverts[id] : i === 0;
+    const parDefaut = i === 0;
+    const ouvert = id in moisOuverts ? moisOuverts[id] : parDefaut;
     const details = el('details', { class: 'mois' }, [
       el('summary', {}, [
         el('span', { class: 'mois-nom' }, mois === 'sans-date' ? 'Sans date' : moisLisible(mois)),
@@ -242,7 +252,11 @@ function afficherParMois(ul, cle, elements, resume, versLigne) {
       el('ul', { class: 'liste' }, items.map(versLigne))
     ]);
     details.open = ouvert;
-    details.addEventListener('toggle', () => { moisOuverts[id] = details.open; });
+    // On ne retient que les écarts au comportement par défaut : ainsi, le mois récent ouvert
+    // automatiquement n'est pas « mémorisé » et se refermera quand un nouveau mois arrivera.
+    details.addEventListener('toggle', () => {
+      if (details.open === parDefaut) delete moisOuverts[id]; else moisOuverts[id] = details.open;
+    });
     ul.append(el('li', {}, details));
   });
 }
@@ -260,8 +274,13 @@ const resumeReleves = (kmMois) => (mois, items) => {
 };
 
 // Dépenses : nombre · total du mois
-const resumeDepenses = (mois, items) =>
-  [pluriel(items.length, 'dépense'), euroOuTiret(items.reduce((s, x) => s + nombre(x.montant), 0))].join(' · ');
+// Dépenses : nombre · total du mois (+ « dont financement » pour rester cohérent avec l'Accueil)
+function resumeDepenses(mois, items) {
+  const total = items.reduce((s, x) => s + nombre(x.montant), 0);
+  const fin = items.filter(estFinancement).reduce((s, x) => s + nombre(x.montant), 0);
+  return [pluriel(items.length, 'dépense'), euroOuTiret(total), Math.abs(fin) >= 0.005 ? 'dont financement ' + euroOuTiret(fin) : '']
+    .filter(Boolean).join(' · ');
+}
 
 function ligneRecharge(x) {
   const titre = x.type === 'borne' ? 'Borne' : 'Maison';
@@ -288,7 +307,7 @@ function afficherHistorique() {
   const ul = $('#liste-historique');
   ul.replaceChildren();
   document.querySelectorAll('.filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
-  const elements = [...donnees[filtreHistorique]].sort((a, b) => b.date.localeCompare(a.date));
+  const elements = [...donnees[filtreHistorique]].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
   if (filtreHistorique === 'recharges') afficherParMois(ul, 'recharges', elements, resumeRecharges, ligneRecharge);
   else afficherParMois(ul, 'releves', elements, resumeReleves(kmParMois()), ligneReleve);
@@ -297,7 +316,7 @@ function afficherHistorique() {
 function afficherDepenses() {
   const ul = $('#liste-depenses');
   ul.replaceChildren();
-  const elements = [...donnees.depenses].sort((a, b) => b.date.localeCompare(a.date));
+  const elements = [...donnees.depenses].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Aucune dépense pour le moment.')); return; }
   afficherParMois(ul, 'depenses', elements, resumeDepenses, ligneDepense);
 }
@@ -433,6 +452,8 @@ async function enregistrerFormulaire(e, construire) {
   } else {
     donnees[liste].push({ id: Storage.nouvelId(), ...CHAMPS_PAR_DEFAUT[liste], ...objet });
   }
+  // Le mois de la saisie s'ouvre, pour qu'elle reste visible (même si sa date a changé de mois).
+  if (/^\d{4}-\d{2}/.test(objet.date || '')) moisOuverts[liste + ':' + objet.date.slice(0, 7)] = true;
   form.closest('dialog').close();
   enregistrerEtAfficher();
   notifier(idModif ? 'C’est fait : modification enregistrée' : 'C’est fait : ajout enregistré');
