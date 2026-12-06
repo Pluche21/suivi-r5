@@ -4,13 +4,13 @@
    2. Calculs (coûts, km, économie) : fonctions "pures", faciles à tester
    3. Affichage des écrans
    4. Fenêtres de confirmation et message « C'est fait »
-   5. Formulaires (ajout ET modification de recharge, relevé, dépense, tarif)
-   6. Réglages (import, export, photo et cadrage)
+   5. Formulaires (ajout ET modification de recharge, relevé, dépense)
+   6. Réglages (véhicule, tarifs, calcul, import, export, photo et cadrage)
    7. Navigation et démarrage
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '1.2';
+const VERSION_APPLI = '2.0';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -60,7 +60,7 @@ function el(tag, props = {}, enfants = []) {
 // Tarif en vigueur à une date : le dernier dont "depuis" est passé.
 // Renvoie l'objet complet { depuis, prix, arrondi } (arrondi est facultatif).
 function tarifObjetA(liste, date) {
-  const tries = [...liste].sort((a, b) => a.depuis.localeCompare(b.depuis));
+  const tries = liste.filter((t) => t.depuis).sort((a, b) => a.depuis.localeCompare(b.depuis)); // ignore une entrée sans date
   // Avant le tout premier tarif : on reprend son prix (comme en V1) mais SANS l'arrondi,
   // pour ne pas appliquer après coup une règle de facturation qui n'existait pas encore.
   let tarif = tries.length ? { prix: tries[0].prix } : { prix: 0 };
@@ -116,7 +116,7 @@ function kmParMois(d = donnees) {
 
 // Prix du gazole d'un mois : celui du mois, sinon le plus récent connu avant.
 function prixGazole(mois, d = donnees) {
-  const tries = [...d.tarifs.gazole].sort((a, b) => a.mois.localeCompare(b.mois));
+  const tries = d.tarifs.gazole.filter((t) => t.mois).sort((a, b) => a.mois.localeCompare(b.mois));
   let prix = tries.length ? tries[0].prix : 0;
   tries.forEach((t) => { if (t.mois <= mois) prix = t.prix; });
   return prix;
@@ -125,6 +125,8 @@ function prixGazole(mois, d = donnees) {
 // Toutes les grandeurs du tableau de bord, calculées en un seul endroit.
 function calculer(d = donnees) {
   const v = d.vehicule;
+  const energieDe = (type) => d.recharges.filter((r) => r.type === type).reduce((s, r) => s + coutRecharge(r, d), 0);
+  const energieBorne = energieDe('borne'), energieMaison = energieDe('maison');
   const energie = d.recharges.reduce((s, r) => s + coutRecharge(r, d), 0);
   const kwh = d.recharges.reduce((s, r) => s + nombre(r.kwh), 0);
   const entretien = d.depenses.filter((x) => !estFinancement(x)).reduce((s, x) => s + nombre(x.montant), 0);
@@ -138,7 +140,7 @@ function calculer(d = donnees) {
   const acquisition = prixAcquisition(v);
   const revente = v.revente ? nombre(v.revente.prix) : 0;
   return {
-    energie, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
+    energie, energieBorne, energieMaison, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
     economie: diesel - energie,
     coutTotal: acquisition - revente + energie + entretien + financement,
     cout100: kmParcourus > 0 ? energie / kmParcourus * 100 : 0,
@@ -306,7 +308,7 @@ function ligneDepense(x) {
 function afficherHistorique() {
   const ul = $('#liste-historique');
   ul.replaceChildren();
-  document.querySelectorAll('.filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
+  document.querySelectorAll('#ecran-recharges .filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
   const elements = [...donnees[filtreHistorique]].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
   if (filtreHistorique === 'recharges') afficherParMois(ul, 'recharges', elements, resumeRecharges, ligneRecharge);
@@ -321,33 +323,168 @@ function afficherDepenses() {
   afficherParMois(ul, 'depenses', elements, resumeDepenses, ligneDepense);
 }
 
-function texteTarif(t) {
-  if (!t || !t.depuis) return 'Aucun tarif borne enregistré.';
+/* ---------- Détail du coût (écran ouvert depuis la carte « Coût total ») ---------- */
+
+function afficherDetail() {
+  const c = calculer();
+  const v = donnees.vehicule;
+  const aDesDonnees = donnees.recharges.length || v.prixVehicule;
+  const postes = [];
+  const poste = (titre, montant, sous, classe = '') => postes.push({ titre, montant, sous, classe });
+
+  const calculAchat = [`véhicule ${euroOuTiret(nombre(v.prixVehicule))}`];
+  if (nombre(v.remise)) calculAchat.push(`remise −${euroOuTiret(nombre(v.remise))}`);
+  if (nombre(v.aides)) calculAchat.push(`aides −${euroOuTiret(nombre(v.aides))}`);
+  if (nombre(v.carteGrise)) calculAchat.push(`carte grise +${euroOuTiret(nombre(v.carteGrise))}`);
+  poste('Achat', euroOuTiret(c.acquisition), calculAchat.join(' · '));
+  poste('Énergie', euroOuTiret(c.energie), `borne ${euroOuTiret(c.energieBorne)} · maison ${euroOuTiret(c.energieMaison)}`);
+  poste('Entretien', euroOuTiret(c.entretien));
+  poste('Financement', euroOuTiret(c.financement));
+  poste('Revente', v.revente ? '−' + euroOuTiret(c.revente) : 'non saisie', '', v.revente ? '' : 'poste-vide');
+  poste('Coût total', aDesDonnees ? euroOuTiret(c.coutTotal) : '—', '', 'poste-total');
+
+  $('#detail-lignes').replaceChildren(...postes.flatMap((p) => [
+    el('div', { class: 'poste ' + p.classe + (p.sous ? ' a-sous' : '') }, [el('dt', {}, p.titre), el('dd', {}, p.montant)]),
+    ...(p.sous ? [el('div', { class: 'poste-sous' }, p.sous)] : [])
+  ]));
+
+  const usage = c.energie + c.entretien + c.financement;
+  $('#detail-km-total').textContent = c.kmParcourus ? euroOuTiret(c.coutTotal / c.kmParcourus) : '—';
+  $('#detail-km-usage').textContent = c.kmParcourus ? euroOuTiret(usage / c.kmParcourus) : '—';
+  $('#detail-note').textContent = c.kmParcourus
+    ? `${fmtNombre.format(c.kmParcourus)} km depuis l’achat. « Usage seul » = énergie, entretien et financement, sans l’achat.`
+    : '';
+}
+
+/* ---------- Réglages : véhicule, tarifs, calcul ---------- */
+
+const NOM_TARIF = { maison: 'maison', borne: 'borne (travail)', gazole: 'gazole' };
+let ongletTarif = 'maison';
+
+function texteTarif(t, type = 'borne') {
+  if (!t || !(t.depuis || t.mois)) return 'Aucun tarif enregistré.';
+  if (type === 'gazole') return `${fmtPrix.format(nombre(t.prix))} €/L en ${moisLisible(t.mois)}`;
   return `${fmtPrix.format(nombre(t.prix))} €/kWh TTC depuis le ${dateLisible(t.depuis)}` +
     (t.arrondi ? ' · chaque kWh entamé est facturé' : '');
 }
+
+// Un tarif est identifié par sa date de début (maison, borne) ou son mois (gazole).
+const cleTarif = (t) => t.depuis || t.mois || '';
+
+function afficherTarifs() {
+  document.querySelectorAll('.filtre-tarif').forEach((b) => b.classList.toggle('actif', b.dataset.tarif === ongletTarif));
+  const liste = [...donnees.tarifs[ongletTarif]].sort((a, b) => cleTarif(b).localeCompare(cleTarif(a)));
+  $('#info-tarif').textContent = ongletTarif === 'gazole'
+    ? 'Prix moyen du litre de gazole, mois par mois : sert à calculer ce qu’aurait coûté le diesel.'
+    : ongletTarif === 'borne' ? 'Prix du kWh sur la borne du travail.' : 'Prix du kWh de ton contrat d’électricité à la maison.';
+  $('#liste-tarifs').replaceChildren(...(liste.length ? liste.map((t) => {
+    const unite = ongletTarif === 'gazole' ? '€/L' : '€/kWh';
+    const titre = ongletTarif === 'gazole' ? moisLisible(t.mois) : dateLisible(t.depuis);
+    const sous = ongletTarif === 'gazole' ? 'prix moyen du mois' : 'à partir de cette date' + (t.arrondi ? ' · kWh entamé' : '');
+    return ligne('€', titre, sous, `${fmtPrix.format(nombre(t.prix))} ${unite}`,
+      () => ouvrirTarif(t), () => supprimerTarif(t));
+  }) : [el('li', { class: 'vide' }, 'Aucun tarif. Ajoute le premier.')]));
+}
+
+function ouvrirTarif(t = null) {
+  const dlg = $('#dialog-tarif');
+  const form = $('#form-tarif');
+  const gazole = ongletTarif === 'gazole';
+  form.reset();
+  form.dataset.idModif = t ? t.id : '';
+  $('#tarif-titre').textContent = (t ? 'Modifier le tarif ' : 'Nouveau tarif ') + NOM_TARIF[ongletTarif];
+  $('#tarif-unite').textContent = gazole ? 'Prix moyen (€/L)' : 'Prix TTC (€/kWh)';
+  $('#champ-depuis').hidden = gazole;
+  $('#champ-mois').hidden = !gazole;
+  $('#champ-arrondi').hidden = ongletTarif !== 'borne';
+  // Les champs cachés ne doivent pas bloquer l'envoi du formulaire.
+  form.elements.depuis.required = !gazole;
+  form.elements.mois.required = gazole;
+  if (t) {
+    form.elements.depuis.value = t.depuis || '';
+    form.elements.mois.value = t.mois || '';
+    form.elements.prix.value = t.prix;
+    form.elements.arrondi.checked = !!t.arrondi;
+  } else {
+    form.elements.depuis.value = aujourdhui();
+    form.elements.mois.value = aujourdhui().slice(0, 7);
+    // Un nouveau tarif borne reprend l'option de l'actuel (ex. kWh entamé) : c'est presque toujours la même règle.
+    if (ongletTarif === 'borne') form.elements.arrondi.checked = !!tarifObjetA(donnees.tarifs.borne, aujourdhui()).arrondi;
+  }
+  dlg.showModal();
+}
+
+async function enregistrerTarif(e) {
+  e.preventDefault();
+  const form = e.target;
+  const f = form.elements;
+  const type = ongletTarif;
+  const idModif = form.dataset.idModif;
+  const tarif = { id: idModif || Storage.nouvelId(), prix: nombre(f.prix.value) };
+  if (type === 'gazole') tarif.mois = f.mois.value; else tarif.depuis = f.depuis.value;
+  if (type === 'borne' && f.arrondi.checked) tarif.arrondi = true;
+  if (!cleTarif(tarif)) { informer('Date manquante', 'Renseigne la date (ou le mois) du tarif.'); return; }
+  // Deux tarifs à la même date ne peuvent pas coexister : on refuse plutôt que d'écraser en silence.
+  if (donnees.tarifs[type].some((x) => x.id !== tarif.id && cleTarif(x) === cleTarif(tarif))) {
+    informer('Tarif déjà présent', 'Il existe déjà un tarif à cette date. Modifie-le plutôt que d’en ajouter un second.');
+    return;
+  }
+  const ok = await demanderConfirmation({
+    titre: idModif ? 'Enregistrer les modifications ?' : 'Enregistrer ce tarif ?',
+    message: texteTarif(tarif, type) + '.', bouton: 'Enregistrer'
+  });
+  if (!ok) return;
+  donnees.tarifs[type] = idModif
+    ? donnees.tarifs[type].map((x) => (x.id === idModif ? tarif : x))
+    : donnees.tarifs[type].concat(tarif);
+  form.closest('dialog').close();
+  enregistrerEtAfficher();
+  notifier(idModif ? 'C’est fait : tarif modifié' : 'C’est fait : tarif ajouté');
+}
+
+async function supprimerTarif(t) {
+  const reste = donnees.tarifs[ongletTarif].length - 1;
+  const ok = await demanderConfirmation({
+    titre: 'Supprimer ce tarif ?',
+    message: texteTarif(t, ongletTarif) + '.' + (reste ? '' : '\nC’est le dernier : les calculs de ce type passeront à 0.') + '\nCette action est définitive.',
+    bouton: 'Supprimer', danger: true
+  });
+  if (!ok) return;
+  donnees.tarifs[ongletTarif] = donnees.tarifs[ongletTarif].filter((x) => x.id !== t.id);
+  enregistrerEtAfficher();
+  notifier('C’est fait : tarif supprimé');
+}
+
+const remplirResume = (sel, lignes) =>
+  $(sel).replaceChildren(...lignes.flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, val)]));
 
 function afficherReglages() {
   $('#info-export').textContent = donnees.dernierExport
     ? 'Dernier export : ' + dateLisible(donnees.dernierExport.slice(0, 10))
     : 'Aucun export pour le moment.';
-  $('#info-tarif-borne').textContent = texteTarif(tarifObjetA(donnees.tarifs.borne, aujourdhui()));
   const v = donnees.vehicule;
   const c = calculer();
-  const lignes = [
+  remplirResume('#resume-vehicule', [
+    ['Nom', v.nom || '—'],
     ['Date d’achat', dateLisible(v.dateAchat) || '—'],
     ['Prix d’acquisition', euroOuTiret(c.acquisition)],
     ['Reprise (information)', euroOuTiret(nombre(v.reprise))],
     ['Reste payé après reprise', nombre(v.reprise) ? euroOuTiret(c.acquisition - nombre(v.reprise)) : '—'],
-    ['Km à l’achat', nombre(v.kmAchat) ? fmtNombre.format(nombre(v.kmAchat)) + ' km' : '—']
-  ];
-  $('#resume-vehicule').replaceChildren(...lignes.flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, val)]));
+    ['Km à l’achat', nombre(v.kmAchat) ? fmtNombre.format(nombre(v.kmAchat)) + ' km' : '—'],
+    ['Batterie', nombre(v.batterie) ? fmtNombre.format(nombre(v.batterie)) + ' kWh' : '—']
+  ]);
+  remplirResume('#resume-calcul', [
+    ['Diesel de référence', fmtNombre.format(nombre(donnees.reglages.consoDiesel)) + ' L/100 km'],
+    ['Pertes recharge maison', fmtNombre.format(nombre(donnees.reglages.pertesMaison)) + ' %']
+  ]);
+  afficherTarifs();
 }
 
 function toutAfficher() {
   afficherAccueil();
   afficherHistorique();
   afficherDepenses();
+  afficherDetail();
   afficherReglages();
 }
 
@@ -414,11 +551,6 @@ function ouvrir(id, element = null) {
       champ.value = val;  // les boutons radio "type" marchent aussi
     });
   }
-  if (id === 'dialog-tarif') {
-    const t = tarifObjetA(donnees.tarifs.borne, aujourdhui());
-    form.elements.prix.value = t.prix || '';
-    form.elements.arrondi.checked = !!t.arrondi;
-  }
   if (id === 'dialog-recharge') majApercuCout();
   dlg.showModal();
 }
@@ -480,29 +612,65 @@ function brancherFormulaires() {
     date: f.date.value, categorie: f.categorie.value, description: f.description.value.trim(), montant: nombre(f.montant.value)
   })));
 
-  // Nouveau tarif borne : ajouté à l'historique des tarifs (l'ancien reste valable avant sa date).
-  $('#form-tarif').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target.elements;
-    const tarif = { depuis: f.date.value, prix: nombre(f.prix.value) };
-    if (f.arrondi.checked) tarif.arrondi = true;
-    const ok = await demanderConfirmation({ titre: 'Enregistrer ce tarif ?', message: texteTarif(tarif) + '.', bouton: 'Enregistrer' });
-    if (!ok) return;
-    donnees.tarifs.borne = donnees.tarifs.borne.filter((t) => t.depuis !== tarif.depuis).concat(tarif);
-    e.target.closest('dialog').close();
-    enregistrerEtAfficher();
-    notifier('C’est fait : tarif enregistré');
-  });
-
-  document.querySelectorAll('.filtre').forEach((b) => b.addEventListener('click', () => {
+  // Tarifs, véhicule et calcul : voir la section 6 (Réglages).
+  document.querySelectorAll('#ecran-recharges .filtre').forEach((b) => b.addEventListener('click', () => {
     filtreHistorique = b.dataset.filtre;
     afficherHistorique();
   }));
 }
 
-/* ---------- 6. Réglages : export, import, photo ---------- */
+/* ---------- 6. Réglages : véhicule, tarifs, calcul, export, import, photo ---------- */
 
 function brancherReglages() {
+  // Tarifs : onglets, ajout, formulaire.
+  document.querySelectorAll('.filtre-tarif').forEach((b) => b.addEventListener('click', () => { ongletTarif = b.dataset.tarif; afficherTarifs(); }));
+  $('#btn-nouveau-tarif').addEventListener('click', () => ouvrirTarif());
+  $('#form-tarif').addEventListener('submit', enregistrerTarif);
+
+  // Véhicule : formulaire prérempli, enregistré après confirmation.
+  const CHAMPS_VEHICULE = ['nom', 'dateAchat', 'prixVehicule', 'remise', 'aides', 'carteGrise', 'reprise', 'kmAchat', 'batterie'];
+  const CHAMPS_TEXTE = ['nom', 'dateAchat'];
+  $('#btn-vehicule').addEventListener('click', () => {
+    const f = $('#form-vehicule');
+    f.reset();
+    CHAMPS_VEHICULE.forEach((k) => {
+      const val = donnees.vehicule[k];
+      f.elements[k].value = val === null || val === undefined || (val === 0 && !CHAMPS_TEXTE.includes(k)) ? '' : val;
+    });
+    $('#dialog-vehicule').showModal();
+  });
+  $('#form-vehicule').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const ok = await demanderConfirmation({ titre: 'Enregistrer le véhicule ?', message: 'Le prix d’acquisition et le coût total seront recalculés.', bouton: 'Enregistrer' });
+    if (!ok) return;
+    CHAMPS_VEHICULE.forEach((k) => {
+      donnees.vehicule[k] = CHAMPS_TEXTE.includes(k) ? f[k].value.trim() : (k === 'batterie' && f[k].value === '' ? null : nombre(f[k].value));
+    });
+    e.target.closest('dialog').close();
+    enregistrerEtAfficher();
+    notifier('C’est fait : véhicule enregistré');
+  });
+
+  // Calcul : consommation du diesel de référence et pertes de recharge.
+  $('#btn-calcul').addEventListener('click', () => {
+    const f = $('#form-calcul');
+    f.elements.consoDiesel.value = donnees.reglages.consoDiesel;
+    f.elements.pertesMaison.value = donnees.reglages.pertesMaison;
+    $('#dialog-calcul').showModal();
+  });
+  $('#form-calcul').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const ok = await demanderConfirmation({ titre: 'Enregistrer ces réglages ?', message: 'L’économie et les coûts seront recalculés pour toutes les recharges.', bouton: 'Enregistrer' });
+    if (!ok) return;
+    donnees.reglages.consoDiesel = nombre(f.consoDiesel.value);
+    donnees.reglages.pertesMaison = nombre(f.pertesMaison.value);
+    e.target.closest('dialog').close();
+    enregistrerEtAfficher();
+    notifier('C’est fait : réglages enregistrés');
+  });
+
   $('#btn-exporter').addEventListener('click', () => {
     donnees.dernierExport = new Date().toISOString();
     Storage.sauvegarder(donnees);
@@ -591,7 +759,7 @@ function naviguer() {
   const existe = document.getElementById('ecran-' + ecran) ? ecran : 'accueil';
   document.querySelectorAll('.ecran').forEach((s) => { s.hidden = s.id !== 'ecran-' + existe; });
   document.querySelectorAll('.nav a').forEach((a) => {
-    const actif = a.dataset.ecran === existe;
+    const actif = a.dataset.ecran === (existe === 'detail' ? 'accueil' : existe);  // le Détail dépend de l'Accueil
     a.classList.toggle('actif', actif);
     if (actif) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -604,3 +772,5 @@ brancherFormulaires();
 brancherReglages();
 toutAfficher();
 naviguer();
+// Données du navigateur illisibles : on prévient (une copie a été gardée, rien n'est perdu).
+if (Storage.erreurLecture()) informer('Données illisibles', 'Une copie a été conservée dans ce navigateur. Importe ta sauvegarde JSON, ou mets l’appli à jour. (' + Storage.erreurLecture() + ')');

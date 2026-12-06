@@ -21,10 +21,12 @@ par rapport à une voiture diesel.
 | `app.js` | Logique : calculs, affichage, formulaires, import / export |
 | `storage.js` | Stockage des données (aujourd'hui : le navigateur) |
 | `assets/accueil-defaut.svg` | Image neutre de l'accueil (la vraie photo se choisit dans Réglages) |
+| `assets/icone-r5.svg`, `assets/apple-touch-icon.png` | Icône de l'appli (dessin original d'une R5), pour l'écran d'accueil de l'iPhone |
 
 ## Versions
 
 - **v1** : Accueil, recharges, relevés hebdomadaires, dépenses, import / export JSON, photo.
 - **v1.1** : modification des saisies, fenêtres de confirmation et message « C'est fait », tarif borne au kWh entamé, décimales libres, centrage grand écran, pied de page, cadrage de la photo.
 - **v1.2** : listes Recharges, Relevés et Dépenses regroupées par mois (sections repliables avec totaux), catégorie de dépense « Financement » comptée à part de l'entretien.
-- **v2 (à venir)** : statistiques et graphiques, saisie des tarifs et du véhicule, bilan de revente.
+- **v2.0** : véhicule, tarifs (maison, borne, gazole) et réglages de calcul modifiables dans Réglages ; carte « Coût total » cliquable avec écran Détail ligne par ligne ; icône de l'appli ; format de données passé au schéma 2 (migration automatique, copie de sécurité faite avant).
+- **v2.1 (à venir)** : écran Statistiques avec graphiques, gain mensuel diesel contre électrique, bilan de revente.

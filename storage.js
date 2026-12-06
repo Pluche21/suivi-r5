@@ -11,7 +11,9 @@ const Storage = (() => {
   const CLE_DONNEES = 'suivi-r5:donnees';
   const CLE_PHOTO = 'suivi-r5:photo'; // la photo reste à part : jamais exportée
   const CLE_CADRAGE = 'suivi-r5:cadrage'; // position de la photo, reste aussi sur l'appareil
-  const VERSION_SCHEMA = 1;           // à incrémenter si la structure change
+  const CLE_ILLISIBLE = 'suivi-r5:illisible';    // copie de données qu'on n'a pas su lire (jamais effacée par l'appli)
+  const CLE_SAUVEGARDE_V1 = 'suivi-r5:avant-v2'; // copie de sécurité faite une seule fois, avant la migration 1 -> 2
+  const VERSION_SCHEMA = 2;           // à incrémenter si la structure change
 
   // Structure vide : c'est le "plan" de toutes les données de l'appli.
   function donneesVides() {
@@ -26,15 +28,16 @@ const Storage = (() => {
         carteGrise: 0,     // € , ajoutée
         reprise: 0,        // € , affichée pour information seulement
         kmAchat: 0,
+        batterie: null,    // kWh utiles (facultatif, schéma 2)
         revente: null      // { date, prix, km } le jour où tu vends
       },
       recharges: [],       // { id, date, type: 'borne'|'maison', kwh, cout, km, note }
       releves: [],         // { id, date, km, kmSemaine, batterie, autonomie }
       depenses: [],        // { id, date, categorie, description, montant, km }
       tarifs: {
-        maison: [],        // { depuis: AAAA-MM-JJ, prix: €/kWh }
-        borne: [],         // { depuis: AAAA-MM-JJ, prix: €/kWh, arrondi?: true si chaque kWh entamé est facturé }
-        gazole: []         // { mois: AAAA-MM, prix: €/L }
+        maison: [],        // { id, depuis: AAAA-MM-JJ, prix: €/kWh }
+        borne: [],         // { id, depuis: AAAA-MM-JJ, prix: €/kWh, arrondi?: true si chaque kWh entamé est facturé }
+        gazole: []         // { id, mois: AAAA-MM, prix: €/L }
       },
       reglages: {
         consoDiesel: 6.3,  // L/100 km de la voiture thermique de référence
@@ -60,12 +63,51 @@ const Storage = (() => {
     };
   }
 
+  // Donne un id à tout élément qui n'en aurait pas (saisies ET tarifs).
+  function ajouterIds(d) {
+    ['recharges', 'releves', 'depenses'].forEach((liste) => {
+      (d[liste] || []).forEach((x) => { if (!x.id) x.id = nouvelId(); });
+    });
+    ['maison', 'borne', 'gazole'].forEach((liste) => {
+      ((d.tarifs || {})[liste] || []).forEach((x) => { if (!x.id) x.id = nouvelId(); });
+    });
+  }
+
+  // MIGRATION : met à niveau un fichier créé par une version plus ancienne.
+  // Schéma 1 -> 2 : les tarifs reçoivent un id (pour pouvoir les modifier), le véhicule un champ « batterie ».
+  // Rien n'est supprimé ni recalculé : on ne fait qu'AJOUTER. Un fichier plus récent que l'appli est refusé.
+  function migrer(d) {
+    const version = Number(d.schema) || 1;
+    if (version > VERSION_SCHEMA) {
+      throw new Error('Ce fichier vient d’une version plus récente de l’appli (schéma ' + version + '). Mets l’appli à jour.');
+    }
+    const complet = completer(d);
+    ajouterIds(complet);
+    return complet;
+  }
+
+  // Lecture au démarrage. Règle d'or : on ne remplace JAMAIS des données illisibles par du vide sans en garder une copie.
+  let erreurChargement = null;       // message à montrer à l'utilisateur si la lecture a échoué
   function charger() {
+    const brut = localStorage.getItem(CLE_DONNEES);
+    if (!brut) return donneesVides();
     try {
-      const brut = localStorage.getItem(CLE_DONNEES);
-      return brut ? completer(JSON.parse(brut)) : donneesVides();
+      const d = JSON.parse(brut);
+      const aMigrer = (Number(d.schema) || 1) < VERSION_SCHEMA;
+      // Copie intacte AVANT de migrer (une seule fois). Si elle échoue (stockage plein), on migre quand même en mémoire.
+      if (aMigrer && !localStorage.getItem(CLE_SAUVEGARDE_V1)) {
+        try { localStorage.setItem(CLE_SAUVEGARDE_V1, brut); } catch (e) { console.warn('Copie de sécurité impossible', e); }
+      }
+      const migre = migrer(d);
+      if (aMigrer) {
+        try { localStorage.setItem(CLE_DONNEES, JSON.stringify(migre)); } catch (e) { console.warn('Écriture migrée impossible', e); }
+      }
+      return migre;
     } catch (e) {
-      console.error('Lecture impossible, données vides utilisées', e);
+      console.error('Lecture impossible', e);
+      // Le fichier d'origine reste intact dans le navigateur ; on en garde une copie à part, puis on démarre à vide.
+      try { if (!localStorage.getItem(CLE_ILLISIBLE)) localStorage.setItem(CLE_ILLISIBLE, brut); } catch (e2) { /* stockage plein */ }
+      erreurChargement = e.message;
       return donneesVides();
     }
   }
@@ -90,11 +132,7 @@ const Storage = (() => {
     if (typeof d !== 'object' || d === null || !('vehicule' in d)) {
       throw new Error("Ce fichier ne ressemble pas à une sauvegarde Suivi R5.");
     }
-    // Donne un id à tout élément qui n'en aurait pas.
-    ['recharges', 'releves', 'depenses'].forEach((liste) => {
-      (d[liste] || []).forEach((x) => { if (!x.id) x.id = nouvelId(); });
-    });
-    return completer(d);
+    return migrer(d);
   }
 
   // --- Photo d'accueil : stockée seule, jamais dans l'export ---
@@ -112,7 +150,7 @@ const Storage = (() => {
   }
 
   return {
-    charger, sauvegarder, nouvelId, donneesVides,
+    charger, sauvegarder, nouvelId, donneesVides, erreurLecture: () => erreurChargement,
     exporterTexte, importerTexte,
     chargerPhoto, sauvegarderPhoto, supprimerPhoto, chargerCadrage, sauvegarderCadrage
   };

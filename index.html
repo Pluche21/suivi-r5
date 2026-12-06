@@ -10,6 +10,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Suivi R5">
+  <link rel="icon" href="assets/icone-r5.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -52,11 +54,12 @@
           <div class="valeur-heros num" id="kpi-economie">—</div>
           <div class="detail" id="kpi-economie-detail"></div>
         </div>
-        <div class="carte">
+        <a class="carte carte-lien" href="#detail" aria-label="Coût total : voir le détail">
           <div class="libelle">Coût total</div>
           <div class="valeur num" id="kpi-cout-total">—</div>
           <div class="detail" id="kpi-cout-total-detail"></div>
-        </div>
+          <span class="chevron" aria-hidden="true">›</span>
+        </a>
         <div class="carte">
           <div class="libelle">Énergie au 100 km</div>
           <div class="valeur num" id="kpi-cout-100">—</div>
@@ -72,6 +75,26 @@
       </div>
 
       <p class="bandeau" id="bandeau-info"></p>
+    </section>
+
+    <!-- ============ ÉCRAN DÉTAIL DU COÛT (ouvert depuis la carte « Coût total ») ============ -->
+    <section id="ecran-detail" class="ecran" hidden>
+      <a class="retour" href="#accueil">‹ Accueil</a>
+      <h1>Détail du coût</h1>
+      <div class="carte">
+        <dl class="lignes-cout" id="detail-lignes"></dl>
+      </div>
+      <div class="grille-detail">
+        <div class="carte">
+          <div class="libelle">Au km, tout compris</div>
+          <div class="valeur num" id="detail-km-total">—</div>
+        </div>
+        <div class="carte">
+          <div class="libelle">Au km, usage seul</div>
+          <div class="valeur num" id="detail-km-usage">—</div>
+        </div>
+      </div>
+      <p class="detail" id="detail-note"></p>
     </section>
 
     <!-- ============ ÉCRAN RECHARGES ET RELEVÉS ============ -->
@@ -134,18 +157,34 @@
       </div>
 
       <div class="carte bloc">
-        <h2>Tarif borne (travail)</h2>
-        <p class="detail" id="info-tarif-borne"></p>
+        <h2>Véhicule</h2>
+        <dl class="resume" id="resume-vehicule"></dl>
         <div class="actions-ligne">
-          <button class="bouton" data-ouvrir="dialog-tarif">Nouveau tarif borne</button>
+          <button class="bouton" id="btn-vehicule">Modifier le véhicule</button>
         </div>
-        <p class="detail">Un nouveau tarif s'applique à partir de sa date ; les recharges plus anciennes gardent l'ancien.</p>
       </div>
 
       <div class="carte bloc">
-        <h2>Véhicule</h2>
-        <dl class="resume" id="resume-vehicule"></dl>
-        <p class="detail">Modification détaillée du véhicule et du tarif maison : version 2. En attendant, ces valeurs viennent du fichier importé.</p>
+        <h2>Tarifs</h2>
+        <div class="filtres" role="tablist" aria-label="Type de tarif">
+          <button class="filtre-tarif filtre actif" data-tarif="maison" role="tab">Maison</button>
+          <button class="filtre-tarif filtre" data-tarif="borne" role="tab">Borne</button>
+          <button class="filtre-tarif filtre" data-tarif="gazole" role="tab">Gazole</button>
+        </div>
+        <p class="detail" id="info-tarif"></p>
+        <ul class="liste" id="liste-tarifs"></ul>
+        <div class="actions-ligne">
+          <button class="bouton" id="btn-nouveau-tarif">+ Nouveau tarif</button>
+        </div>
+        <p class="detail">Un tarif s'applique à partir de sa date ; les saisies plus anciennes gardent l'ancien tarif.</p>
+      </div>
+
+      <div class="carte bloc">
+        <h2>Calcul</h2>
+        <dl class="resume" id="resume-calcul"></dl>
+        <div class="actions-ligne">
+          <button class="bouton" id="btn-calcul">Modifier</button>
+        </div>
       </div>
     </section>
 
@@ -213,10 +252,42 @@
 
 <dialog id="dialog-tarif">
   <form method="dialog" id="form-tarif">
-    <h2>Nouveau tarif borne</h2>
-    <label>Applicable à partir du <input type="date" name="date" required></label>
-    <label>Prix TTC (€/kWh) <input type="number" name="prix" step="any" min="0" inputmode="decimal" required></label>
-    <label class="case"><input type="checkbox" name="arrondi"> Chaque kWh entamé est facturé (ex. 11,02 kWh = 12 kWh payés)</label>
+    <h2 id="tarif-titre">Nouveau tarif</h2>
+    <label id="champ-depuis">Applicable à partir du <input type="date" name="depuis"></label>
+    <label id="champ-mois">Mois concerné <input type="month" name="mois"></label>
+    <label><span id="tarif-unite">Prix TTC (€/kWh)</span> <input type="number" name="prix" step="any" min="0" inputmode="decimal" required></label>
+    <label class="case" id="champ-arrondi"><input type="checkbox" name="arrondi"> Chaque kWh entamé est facturé (ex. 11,02 kWh = 12 kWh payés)</label>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-vehicule">
+  <form method="dialog" id="form-vehicule">
+    <h2>Modifier le véhicule</h2>
+    <label>Nom affiché <input type="text" name="nom" maxlength="40"></label>
+    <label>Date d'achat <input type="date" name="dateAchat"></label>
+    <label>Prix du véhicule (€) <input type="number" name="prixVehicule" step="any" min="0" inputmode="decimal"></label>
+    <label>Remise commerciale (€, déduite) <input type="number" name="remise" step="any" min="0" inputmode="decimal"></label>
+    <label>Aides : bonus, prime (€, déduites) <input type="number" name="aides" step="any" min="0" inputmode="decimal"></label>
+    <label>Carte grise (€, ajoutée) <input type="number" name="carteGrise" step="any" min="0" inputmode="decimal"></label>
+    <label>Reprise de l'ancien véhicule (€, information) <input type="number" name="reprise" step="any" min="0" inputmode="decimal"></label>
+    <label>Kilométrage à l'achat <input type="number" name="kmAchat" step="any" min="0" inputmode="numeric"></label>
+    <label>Capacité de la batterie (kWh, facultatif) <input type="number" name="batterie" step="any" min="0" inputmode="decimal"></label>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-calcul">
+  <form method="dialog" id="form-calcul">
+    <h2>Réglages de calcul</h2>
+    <label>Consommation de la voiture diesel de référence (L/100 km) <input type="number" name="consoDiesel" step="any" min="0" inputmode="decimal" required></label>
+    <label>Pertes de recharge à la maison (%) <input type="number" name="pertesMaison" step="any" min="0" inputmode="decimal" required></label>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>

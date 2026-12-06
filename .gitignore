@@ -3,10 +3,12 @@
 *.json
 *.csv
 donnees/
-# Photos et captures (seule l'image neutre assets/accueil-defaut.svg est publiée)
+# Photos et captures (seuls l'image neutre assets/accueil-defaut.svg et l'icône de l'appli sont publiés)
 *.jpg
 *.jpeg
 *.png
+# Exception : l'icône de l'appli est un dessin original, sans donnée personnelle
+!assets/apple-touch-icon.png
 *.heic
 *.webp
 # Fichiers système du Mac

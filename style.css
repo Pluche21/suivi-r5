@@ -255,3 +255,24 @@ dialog label.case input { width: 22px; min-height: 22px; height: 22px; accent-co
   font-size: 12px; color: var(--texte-2);
 }
 @media (max-width: 760px) { .pied { flex-direction: column; margin-top: 24px; } }
+
+
+/* ---------- V2 : carte cliquable, écran Détail, liste des tarifs ---------- */
+.carte-lien { position: relative; padding-right: 40px; display: block; color: inherit; text-decoration: none; border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.carte-lien:hover { background: var(--surface-2); }
+.chevron { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); font-size: 26px; color: var(--accent); line-height: 1; }
+@media (prefers-color-scheme: light) { .chevron { color: #8A6400; } }
+.retour { color: var(--accent); text-decoration: none; font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; align-self: flex-start; }
+@media (prefers-color-scheme: light) { .retour { color: #8A6400; } }
+@media (max-width: 760px) { #ecran-detail .retour { padding-top: calc(8px + env(safe-area-inset-top)); } #ecran-detail h1 { margin-top: -8px; } }
+
+.lignes-cout { margin: 0; }
+.lignes-cout .poste { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--bordure); font-size: 16px; }
+.lignes-cout .poste dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lignes-cout .poste-sous { padding: 0 0 10px 12px; border-bottom: 1px solid var(--bordure); margin: -4px 0 0; font-size: 13px; color: var(--texte-2); }
+.lignes-cout .poste-total { border-bottom: 0; font-weight: 700; font-size: 18px; }
+.lignes-cout .poste-vide dd { color: var(--texte-2); }
+.grille-detail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .grille-detail { gap: 10px; } }
+.lignes-cout .poste.a-sous { border-bottom: 0; padding-bottom: 4px; }
+.lignes-cout .poste-sous { margin: 0; padding-top: 0; }
