@@ -1,0 +1,199 @@
+/* =====================================================================
+   style.css — l'APPARENCE de l'appli.
+   1. Variables (couleurs, rayons) : changer une valeur ici change tout.
+   2. Mise en page générale (Mac : colonne à gauche / iPhone : onglets en bas)
+   3. Composants : cartes, boutons, listes, formulaires
+   ===================================================================== */
+
+/* ---------- 1. Variables : thème sombre par défaut ---------- */
+:root {
+  --fond: #0E0F11;
+  --surface: #17191D;
+  --surface-2: #1F2227;
+  --bordure: rgba(255, 255, 255, .07);
+  --texte: #F4F4F5;
+  --texte-2: #A1A1AA;
+  --accent: #FFC72C;          /* jaune de la R5 */
+  --accent-texte: #111113;    /* texte posé sur le jaune */
+  --accent-doux: rgba(255, 199, 44, .12);
+  --vert: #4ADE80;            /* économies */
+  --rouge: #F87171;           /* dépenses / suppression */
+  --rayon: 22px;
+  --police: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
+}
+
+/* Thème clair automatique si le Mac / l'iPhone est en mode clair */
+@media (prefers-color-scheme: light) {
+  :root {
+    --fond: #F5F5F7;
+    --surface: #FFFFFF;
+    --surface-2: #ECECEF;
+    --bordure: rgba(0, 0, 0, .08);
+    --texte: #111113;
+    --texte-2: #5B5B63;
+    --accent-doux: rgba(230, 170, 0, .16);
+    --vert: #15803D;
+    --rouge: #B91C1C;
+  }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--fond); color: var(--texte); font-family: var(--police); }
+body { -webkit-font-smoothing: antialiased; }
+h1 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 16px; }
+h2 { font-size: 17px; margin: 0 0 8px; }
+.num { font-variant-numeric: tabular-nums; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+
+/* ---------- 2. Mise en page ---------- */
+.app { display: flex; min-height: 100vh; }
+
+.nav {
+  width: 232px; flex-shrink: 0; padding: 28px 16px;
+  border-right: 1px solid var(--bordure);
+  display: flex; flex-direction: column; gap: 4px;
+  position: sticky; top: 0; height: 100vh;
+}
+.nav-logo { display: flex; align-items: center; gap: 10px; font-weight: 700; padding: 0 10px 22px; }
+.logo-pastille {
+  width: 30px; height: 30px; border-radius: 9px; background: var(--accent); color: var(--accent-texte);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 15px;
+}
+.nav a {
+  display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px;
+  border-radius: 12px; color: var(--texte-2); text-decoration: none; font-size: 14px;
+}
+.nav a:hover { background: var(--surface); color: var(--texte); }
+.nav a.actif { background: var(--accent-doux); color: var(--accent); font-weight: 600; }
+@media (prefers-color-scheme: light) { .nav a.actif { color: #8A6400; } }
+
+.contenu { flex: 1; min-width: 0; padding: 32px 40px 48px; max-width: 1100px; }
+.ecran { display: flex; flex-direction: column; gap: 20px; }
+.ecran[hidden] { display: none; }
+
+/* iPhone et petites fenêtres : onglets en bas */
+@media (max-width: 760px) {
+  .app { display: block; }
+  .nav {
+    position: fixed; bottom: 0; left: 0; right: 0; top: auto; width: auto; height: auto; z-index: 10;
+    flex-direction: row; justify-content: space-around; gap: 0;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    border-right: 0; border-top: 1px solid var(--bordure);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  }
+  .nav-logo { display: none; }
+  .nav a { flex-direction: column; gap: 2px; height: auto; padding: 6px 4px; font-size: 10px; flex: 1; }
+  .nav a.actif { background: none; }
+  .nav svg { width: 22px; height: 22px; }
+  .contenu { padding: 0 16px calc(96px + env(safe-area-inset-bottom)); }
+  .ecran > h1, .entete-ecran { padding-top: calc(16px + env(safe-area-inset-top)); }
+  .entete-ecran h1 { font-size: 24px; }
+}
+
+/* ---------- 3. Composants ---------- */
+
+/* Bandeau photo : seulement sur l'accueil, texte sur la zone basse assombrie */
+.hero {
+  height: 300px; border-radius: 24px; display: flex; align-items: flex-end;
+  padding: 28px 32px; color: #F4F4F5;
+  background-color: #1F2227;
+  background-image:
+    linear-gradient(180deg, rgba(14,15,17,0) 50%, rgba(14,15,17,.85) 100%),
+    var(--photo, url("assets/accueil-defaut.svg"));
+  background-size: cover; background-position: 50% 62%;
+}
+.hero h1 { margin: 2px 0 0; font-size: 40px; }
+.hero-sous-titre { font-size: 14px; color: #E4E4E7; }
+@media (max-width: 760px) {
+  .hero { margin: 0 -16px; border-radius: 0; height: 280px; padding: 0 20px 14px;
+          padding-top: env(safe-area-inset-top); }
+  .hero h1 { font-size: 30px; }
+}
+
+.carte {
+  background: var(--surface); border: 1px solid var(--bordure);
+  border-radius: var(--rayon); padding: 20px; margin: 0;
+}
+.bloc { display: flex; flex-direction: column; gap: 10px; }
+.libelle { font-size: 13px; color: var(--texte-2); }
+.valeur { font-size: 26px; font-weight: 650; margin-top: 6px; }
+.valeur-heros { font-size: 52px; font-weight: 700; letter-spacing: -.03em; color: var(--vert); line-height: 1.1; margin-top: 4px; }
+.detail { font-size: 12px; color: var(--texte-2); margin: 6px 0 0; line-height: 1.45; }
+
+.grille-accueil { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.carte-heros { grid-column: span 2; }
+@media (max-width: 760px) {
+  .grille-accueil { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .carte-heros { grid-column: span 2; }
+  .valeur-heros { font-size: 44px; }
+  .valeur { font-size: 19px; }
+  .carte { padding: 14px 16px; }
+}
+
+/* Boutons : 44 px minimum, recommandation Apple pour le doigt */
+.bouton {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48px; padding: 0 18px; border-radius: 14px; border: 0; cursor: pointer;
+  background: var(--surface-2); color: var(--texte); font: 600 15px var(--police);
+}
+.bouton:hover { filter: brightness(1.1); }
+.bouton-principal { background: var(--accent); color: var(--accent-texte); }
+.bouton.petit { min-height: 44px; font-size: 14px; white-space: nowrap; }
+.bouton-danger { background: none; color: var(--rouge); min-height: 44px; padding: 0 10px; }
+.actions { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+.actions .bouton { min-height: 56px; }
+@media (max-width: 760px) {
+  .actions { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .actions .bouton-principal { grid-column: span 2; }
+  .actions .bouton { min-height: 48px; }
+}
+.actions-ligne { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.bandeau { margin: 0; padding: 14px 18px; border-radius: 16px; background: var(--accent-doux); font-size: 14px; }
+.bandeau:empty { display: none; }
+
+.entete-ecran { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.entete-ecran h1 { margin: 0; }
+
+.filtres { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface); border-radius: 12px; align-self: flex-start; }
+.filtre { border: 0; background: none; color: var(--texte-2); font: 600 14px var(--police); padding: 0 16px; min-height: 40px; border-radius: 9px; cursor: pointer; }
+.filtre.actif { background: var(--surface-2); color: var(--texte); }
+
+.liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ligne {
+  display: flex; align-items: center; gap: 14px; padding: 12px 16px;
+  background: var(--surface); border: 1px solid var(--bordure); border-radius: 16px;
+}
+.ligne-icone { width: 38px; height: 38px; border-radius: 11px; background: var(--surface-2); display: flex; align-items: center; justify-content: center; color: var(--accent); flex-shrink: 0; }
+.ligne-corps { flex: 1; min-width: 0; }
+.ligne-titre { font-weight: 600; font-size: 15px; }
+.ligne-sous { font-size: 13px; color: var(--texte-2); }
+.ligne-montant { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vide { color: var(--texte-2); padding: 24px; text-align: center; }
+
+.resume { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
+.resume dt { color: var(--texte-2); }
+.resume dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+/* Formulaires en fenêtre */
+dialog {
+  border: 1px solid var(--bordure); border-radius: 24px; padding: 24px; width: min(440px, calc(100vw - 32px));
+  background: var(--surface); color: var(--texte);
+}
+dialog::backdrop { background: rgba(0, 0, 0, .55); }
+dialog form { display: flex; flex-direction: column; gap: 14px; }
+dialog label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--texte-2); }
+dialog input, dialog select {
+  font: 16px var(--police); /* 16 px : évite le zoom automatique de Safari iPhone */
+  color: var(--texte); background: var(--surface-2); border: 1px solid var(--bordure);
+  border-radius: 12px; min-height: 46px; padding: 0 12px; width: 100%;
+}
+.champ-type { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.champ-type label {
+  flex-direction: row; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px; border-radius: 12px; background: var(--surface-2); color: var(--texte); font-size: 15px; cursor: pointer;
+}
+.champ-type input { width: auto; min-height: 0; accent-color: var(--accent); }
+.champ-type label:has(input:checked) { outline: 2px solid var(--accent); }
+.actions-dialog { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }

@@ -1,0 +1,13 @@
+# Sécurité : ces fichiers ne doivent JAMAIS partir sur GitHub (dépôt public).
+# Données personnelles et sauvegardes
+*.json
+*.csv
+donnees/
+# Photos et captures (seule l'image neutre assets/accueil-defaut.svg est publiée)
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.webp
+# Fichiers système du Mac
+.DS_Store

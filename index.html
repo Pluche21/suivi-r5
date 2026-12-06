@@ -1,0 +1,197 @@
+<!doctype html>
+<!-- index.html — la STRUCTURE de l'appli : les écrans, les formulaires.
+     Pas de logique ici (elle est dans app.js), pas de style (style.css). -->
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Suivi R5</title>
+  <meta name="theme-color" content="#0E0F11">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Suivi R5">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- Navigation : colonne à gauche sur Mac, barre d'onglets en bas sur iPhone -->
+  <nav class="nav" aria-label="Navigation principale">
+    <div class="nav-logo"><span class="logo-pastille" aria-hidden="true">⚡︎</span>Suivi R5</div>
+    <a href="#accueil" data-ecran="accueil">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      <span>Accueil</span></a>
+    <a href="#stats" data-ecran="stats">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+      <span>Stats</span></a>
+    <a href="#recharges" data-ecran="recharges">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+      <span>Recharges</span></a>
+    <a href="#entretien" data-ecran="entretien">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg>
+      <span>Entretien</span></a>
+    <a href="#reglages" data-ecran="reglages">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+      <span>Réglages</span></a>
+  </nav>
+
+  <main class="contenu">
+
+    <!-- ============ ÉCRAN ACCUEIL ============ -->
+    <section id="ecran-accueil" class="ecran">
+      <div class="hero" id="hero">
+        <div class="hero-texte">
+          <div class="hero-sous-titre" id="hero-sous-titre">Renault 5 E-Tech</div>
+          <h1 id="hero-titre">Ma R5</h1>
+        </div>
+      </div>
+
+      <div class="grille-accueil">
+        <div class="carte carte-heros">
+          <div class="libelle">Économisé par rapport au diesel</div>
+          <div class="valeur-heros num" id="kpi-economie">—</div>
+          <div class="detail" id="kpi-economie-detail"></div>
+        </div>
+        <div class="carte">
+          <div class="libelle">Coût total</div>
+          <div class="valeur num" id="kpi-cout-total">—</div>
+          <div class="detail" id="kpi-cout-total-detail"></div>
+        </div>
+        <div class="carte">
+          <div class="libelle">Énergie au 100 km</div>
+          <div class="valeur num" id="kpi-cout-100">—</div>
+          <div class="detail" id="kpi-km"></div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="bouton bouton-principal" data-ouvrir="dialog-recharge">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Ajouter une recharge</button>
+        <button class="bouton" data-ouvrir="dialog-releve">Relevé du lundi</button>
+        <button class="bouton" data-ouvrir="dialog-depense">Dépense</button>
+      </div>
+
+      <p class="bandeau" id="bandeau-info"></p>
+    </section>
+
+    <!-- ============ ÉCRAN RECHARGES ET RELEVÉS ============ -->
+    <section id="ecran-recharges" class="ecran" hidden>
+      <div class="entete-ecran">
+        <h1>Recharges et relevés</h1>
+        <button class="bouton bouton-principal petit" data-ouvrir="dialog-recharge">+ Recharge</button>
+      </div>
+      <div class="filtres" role="group" aria-label="Filtrer la liste">
+        <button class="filtre actif" data-filtre="recharges">Recharges</button>
+        <button class="filtre" data-filtre="releves">Relevés</button>
+      </div>
+      <ul class="liste" id="liste-historique"></ul>
+    </section>
+
+    <!-- ============ ÉCRANS DE LA VERSION 2 ============ -->
+    <section id="ecran-stats" class="ecran" hidden>
+      <h1>Statistiques</h1>
+      <p class="carte">Graphiques et bilan détaillé : prévus dans la version 2.</p>
+    </section>
+    <section id="ecran-entretien" class="ecran" hidden>
+      <div class="entete-ecran">
+        <h1>Entretien</h1>
+        <button class="bouton bouton-principal petit" data-ouvrir="dialog-depense">+ Dépense</button>
+      </div>
+      <ul class="liste" id="liste-depenses"></ul>
+    </section>
+
+    <!-- ============ ÉCRAN RÉGLAGES ============ -->
+    <section id="ecran-reglages" class="ecran" hidden>
+      <h1>Réglages</h1>
+
+      <div class="carte bloc">
+        <h2>Sauvegarde</h2>
+        <p class="detail" id="info-export"></p>
+        <div class="actions-ligne">
+          <button class="bouton" id="btn-exporter">Exporter (JSON)</button>
+          <label class="bouton">Importer (JSON)
+            <input type="file" id="input-import" accept="application/json,.json" hidden>
+          </label>
+        </div>
+        <p class="detail">L'import remplace toutes les données de cet appareil.</p>
+      </div>
+
+      <div class="carte bloc">
+        <h2>Photo de l'accueil</h2>
+        <p class="detail">Elle reste sur cet appareil : elle n'est jamais exportée ni envoyée en ligne.</p>
+        <div class="actions-ligne">
+          <label class="bouton">Choisir une photo
+            <input type="file" id="input-photo" accept="image/*" hidden>
+          </label>
+          <button class="bouton" id="btn-supprimer-photo">Retirer la photo</button>
+        </div>
+      </div>
+
+      <div class="carte bloc">
+        <h2>Véhicule</h2>
+        <dl class="resume" id="resume-vehicule"></dl>
+        <p class="detail">Modification détaillée du véhicule et des tarifs : version 2. En attendant, ces valeurs viennent du fichier importé.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- ============ FORMULAIRES (fenêtres) ============ -->
+<dialog id="dialog-recharge">
+  <form method="dialog" id="form-recharge">
+    <h2>Nouvelle recharge</h2>
+    <div class="champ-type" role="radiogroup" aria-label="Type de recharge">
+      <label><input type="radio" name="type" value="borne" checked> Borne</label>
+      <label><input type="radio" name="type" value="maison"> Maison</label>
+    </div>
+    <label>Date <input type="date" name="date" required></label>
+    <label>Énergie (kWh) <input type="number" name="kwh" step="0.01" min="0" inputmode="decimal" required></label>
+    <label>Kilométrage au compteur <input type="number" name="km" step="1" min="0" inputmode="numeric"></label>
+    <label>Coût (€) <input type="number" name="cout" step="0.01" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
+    <p class="detail" id="apercu-cout"></p>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-releve">
+  <form method="dialog" id="form-releve">
+    <h2>Relevé du lundi</h2>
+    <label>Date <input type="date" name="date" required></label>
+    <label>Kilométrage total <input type="number" name="km" step="1" min="0" inputmode="numeric" required></label>
+    <label>Km de la semaine (compteur journalier) <input type="number" name="kmSemaine" step="0.1" min="0" inputmode="decimal"></label>
+    <label>Batterie (%) <input type="number" name="batterie" step="1" min="0" max="100" inputmode="numeric"></label>
+    <label>Autonomie affichée (km) <input type="number" name="autonomie" step="1" min="0" inputmode="numeric"></label>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-depense">
+  <form method="dialog" id="form-depense">
+    <h2>Nouvelle dépense</h2>
+    <label>Date <input type="date" name="date" required></label>
+    <label>Catégorie
+      <select name="categorie">
+        <option>Révision</option><option>Pneus</option><option>Freins</option>
+        <option>Pièce</option><option>Autre</option>
+      </select>
+    </label>
+    <label>Description <input type="text" name="description" maxlength="80"></label>
+    <label>Montant TTC (€) <input type="number" name="montant" step="0.01" min="0" inputmode="decimal" required></label>
+    <div class="actions-dialog">
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+      <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Ordre important : storage.js d'abord, car app.js l'utilise -->
+<script src="storage.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

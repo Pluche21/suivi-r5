@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
+  <!-- Image neutre par défaut : ta vraie photo se choisit dans Réglages et reste sur ton appareil -->
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2A2D33"/><stop offset="1" stop-color="#0E0F11"/>
+    </linearGradient>
+    <radialGradient id="h" cx=".7" cy=".35" r=".6">
+      <stop offset="0" stop-color="#FFC72C" stop-opacity=".35"/><stop offset="1" stop-color="#FFC72C" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#f)"/>
+  <rect width="1600" height="900" fill="url(#h)"/>
+  <path d="M0 640 C 400 600, 900 700, 1600 560" stroke="#FFC72C" stroke-opacity=".5" stroke-width="6" fill="none"/>
+</svg>
