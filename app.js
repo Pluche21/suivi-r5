@@ -5,12 +5,14 @@
    3. Affichage des écrans
    4. Fenêtres de confirmation et message « C'est fait »
    5. Formulaires (ajout ET modification de recharge, relevé, dépense)
-   6. Réglages (véhicule, tarifs, calcul, import, export, photo et cadrage)
+   6. Réglages (véhicule, tarifs, calcul, revente, import, export, photo et cadrage)
    7. Navigation et démarrage
+   Nouveautés v2.1 : écran Statistiques (section 3, afficherStats), Bilan de revente (afficherRevente),
+   petite fenêtre « un seul paramètre » dans Réglages (section 6, PARAMETRES et ouvrirParametre).
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.0';
+const VERSION_APPLI = '2.1';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -93,6 +95,8 @@ function pointsKm(d = donnees) {
   if (d.vehicule.dateAchat && d.vehicule.kmAchat) pts.push({ date: d.vehicule.dateAchat, km: nombre(d.vehicule.kmAchat) });
   d.releves.forEach((r) => r.km && pts.push({ date: r.date, km: nombre(r.km) }));
   d.recharges.forEach((r) => r.km && pts.push({ date: r.date, km: nombre(r.km) }));
+  // Le kilométrage final saisi à la vente (v2.1) compte aussi.
+  if (d.vehicule.revente && d.vehicule.revente.date && d.vehicule.revente.km) pts.push({ date: d.vehicule.revente.date, km: nombre(d.vehicule.revente.km) });
   return pts.sort((a, b) => a.date.localeCompare(b.date) || a.km - b.km);
 }
 
@@ -139,13 +143,42 @@ function calculer(d = donnees) {
   const diesel = Object.entries(parMois).reduce((s, [m, km]) => s + km * conso / 100 * prixGazole(m, d), 0);
   const acquisition = prixAcquisition(v);
   const revente = v.revente ? nombre(v.revente.prix) : 0;
+  // Ce que la voiture a coûté AVANT de déduire la revente (sert au Bilan de revente).
+  const coutHorsRevente = acquisition + energie + entretien + financement;
   return {
     energie, energieBorne, energieMaison, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
+    coutHorsRevente,
     economie: diesel - energie,
-    coutTotal: acquisition - revente + energie + entretien + financement,
+    coutTotal: coutHorsRevente - revente,
     cout100: kmParcourus > 0 ? energie / kmParcourus * 100 : 0,
     conso100: kmParcourus > 0 ? kwh / kmParcourus * 100 : 0
   };
+}
+
+// v2.1 — Chiffres mois par mois pour l'écran Statistiques.
+// Pour chaque mois : km estimés (même répartition que le calcul diesel), coût diesel estimé,
+// coût et kWh des recharges borne / maison. Renvoie un tableau trié du plus ancien au plus récent.
+function statsParMois(d = donnees) {
+  const parMois = kmParMois(d);
+  const conso = nombre(d.reglages.consoDiesel);
+  const mois = {};
+  const ligneDe = (m) => (mois[m] = mois[m] || { mois: m, km: 0, diesel: 0, borne: 0, maison: 0, kwhBorne: 0, kwhMaison: 0 });
+  Object.entries(parMois).forEach(([m, km]) => {
+    const l = ligneDe(m);
+    l.km = km;
+    l.diesel = km * conso / 100 * prixGazole(m, d);
+  });
+  d.recharges.forEach((r) => {
+    const m = String(r.date || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return;            // date absente : ignorée dans les graphiques (comptée dans les totaux)
+    const l = ligneDe(m);
+    const type = r.type === 'maison' ? 'maison' : 'borne';
+    l[type] += coutRecharge(r, d);
+    l[type === 'maison' ? 'kwhMaison' : 'kwhBorne'] += nombre(r.kwh);
+  });
+  return Object.values(mois)
+    .map((l) => ({ ...l, electrique: l.borne + l.maison, gain: l.diesel - l.borne - l.maison }))
+    .sort((a, b) => a.mois.localeCompare(b.mois));
 }
 
 /* ---------- 3. Affichage ---------- */
@@ -161,11 +194,8 @@ function afficherAccueil() {
   $('#kpi-economie-detail').textContent = v.dateAchat
     ? `Depuis le ${dateLisible(v.dateAchat)} · diesel ${fmtNombre.format(donnees.reglages.consoDiesel)} L/100 km`
     : 'Importe tes données dans Réglages pour commencer.';
+  // Retour n°16 : le montant seul ; le détail par poste s'ouvre en touchant la carte (écran Détail).
   $('#kpi-cout-total').textContent = aDesDonnees ? euroOuTiret(c.coutTotal, fmtEuro) : '—';
-  // La ligne « financement » n'apparaît que s'il y a des intérêts saisis (inutile d'afficher « — » sinon).
-  $('#kpi-cout-total-detail').textContent =
-    `achat ${euroOuTiret(c.acquisition, fmtEuro)} · énergie ${euroOuTiret(c.energie)} · entretien ${euroOuTiret(c.entretien)}` +
-    (Math.abs(c.financement) >= 0.005 ? ` · financement ${euroOuTiret(c.financement)}` : '');
   $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
@@ -351,9 +381,196 @@ function afficherDetail() {
   const usage = c.energie + c.entretien + c.financement;
   $('#detail-km-total').textContent = c.kmParcourus ? euroOuTiret(c.coutTotal / c.kmParcourus) : '—';
   $('#detail-km-usage').textContent = c.kmParcourus ? euroOuTiret(usage / c.kmParcourus) : '—';
+  $('#detail-revente').textContent = texteRevente();
   $('#detail-note').textContent = c.kmParcourus
     ? `${fmtNombre.format(c.kmParcourus)} km depuis l’achat. « Usage seul » = énergie, entretien et financement, sans l’achat.`
     : '';
+}
+
+/* ---------- v2.1 — Statistiques ----------
+   Principe des graphiques : chaque barre est un <div> dont la hauteur (ou la largeur) vaut
+   « valeur / plus grande valeur × 100 % ». Le CSS (section « Graphiques » de style.css) fait le reste.
+   Chaque barre porte son montant écrit en clair (lisible sans couleur) et une bulle d'aide au survol (title). */
+
+const fmtMoisCourt = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit' });
+const moisCourt = (m) => fmtMoisCourt.format(new Date(m + '-15T12:00:00'));   // '2026-10' -> 'oct. 26'
+const NB_MOIS_GRAPHE = 12;     // on montre les 12 derniers mois ; les totaux, eux, couvrent toute la détention
+const NB_SEMAINES_GRAPHE = 12;
+
+// Barres verticales. colonnes = [{ etiquette, texte, aide, segments: [{ valeur, classe }] }]
+// Les segments s'empilent de bas en haut (ex. borne puis maison).
+function barresVerticales(conteneur, colonnes, messageVide) {
+  const max = Math.max(0, ...colonnes.map((c) => c.segments.reduce((s, x) => s + x.valeur, 0)));
+  if (!colonnes.length || max <= 0) { conteneur.replaceChildren(el('p', { class: 'vide' }, messageVide)); return; }
+  conteneur.replaceChildren(...colonnes.map((c) => {
+    const total = c.segments.reduce((s, x) => s + x.valeur, 0);
+    return el('div', { class: 'barre', title: c.aide, 'aria-label': c.aide, role: 'img' }, [
+      el('span', { class: 'barre-valeur' }, c.texte),
+      // 82 % maximum : laisse la place au montant écrit au-dessus de la plus haute barre
+      el('span', { class: 'barre-pile', style: `height:${total / max * 82}%` },
+        c.segments.filter((x) => x.valeur > 0).map((x) => el('i', { class: x.classe, style: `flex-grow:${x.valeur}` }))),
+      el('span', { class: 'barre-etiquette' }, c.etiquette)
+    ]);
+  }));
+}
+
+function afficherStats() {
+  const c = calculer();
+  const v = donnees.vehicule;
+  const conso = fmtNombre.format(nombre(donnees.reglages.consoDiesel));
+  const aDesDonnees = donnees.recharges.length || v.prixVehicule;
+  const mois = statsParMois();
+  const recents = mois.slice(-NB_MOIS_GRAPHE);
+
+  // 1. Économie et gain mois par mois (retour n°13)
+  $('#stats-economie').textContent = aDesDonnees ? euroOuTiret(c.economie, fmtEuro) : '—';
+  $('#stats-economie-detail').textContent = aDesDonnees
+    ? `${euroOuTiret(c.diesel, fmtEuro)} en diesel contre ${euroOuTiret(c.energie, fmtEuro)} en électricité` + (v.dateAchat ? ` depuis le ${dateLisible(v.dateAchat)}` : '')
+    : 'Importe tes données dans Réglages pour commencer.';
+  $('#legende-diesel').textContent = `Diesel (${conso} L/100, gazole du mois)`;
+  const maxGain = Math.max(0, ...recents.map((m) => Math.max(m.diesel, m.electrique)));
+  $('#stats-gain').replaceChildren(...(maxGain > 0 ? recents.flatMap((m) => {
+    const aide = `${moisLisible(m.mois)} : diesel ${euroOuTiret(m.diesel)}, électrique ${euroOuTiret(m.electrique)}`;
+    return [
+      el('span', { class: 'gain-mois-nom' }, moisCourt(m.mois)),
+      el('span', { class: 'gain-mois-barres', title: aide, 'aria-label': aide, role: 'img' }, [
+        el('i', { class: 'trait-diesel', style: `width:${m.diesel / maxGain * 100}%` }),
+        el('i', { class: 'trait-borne', style: `width:${m.electrique / maxGain * 100}%` })
+      ]),
+      el('span', { class: 'gain-mois-valeur' + (m.gain < 0 ? ' negatif' : '') }, (m.gain >= 0.5 ? '+' : '') + euroOuTiret(m.gain, fmtEuro))
+    ];
+  }) : [el('p', { class: 'vide' }, 'Pas encore assez de kilomètres ni de recharges.')]));
+
+  // 2. Indicateurs
+  $('#stats-cout100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
+  $('#stats-conso').textContent = c.kmParcourus && c.kwh ? fmtNombre.format(c.conso100) : '—';
+  const semaines = donnees.releves.filter((r) => nombre(r.kmSemaine) > 0 && r.date).sort((a, b) => a.date.localeCompare(b.date));
+  const moyenne = semaines.length ? semaines.reduce((s, r) => s + nombre(r.kmSemaine), 0) / semaines.length : 0;
+  $('#stats-km-semaine').textContent = moyenne ? fmtNombre.format(Math.round(moyenne)) : '—';
+  $('#stats-km-semaine-detail').textContent = semaines.length ? `moyenne de ${pluriel(semaines.length, 'relevé')}` : 'aucun relevé avec les km de la semaine';
+  const kwhDe = (type) => donnees.recharges.filter((r) => (r.type === 'maison') === (type === 'maison')).reduce((s, r) => s + nombre(r.kwh), 0);
+  const kwhBorne = kwhDe('borne'), kwhMaison = kwhDe('maison');
+  const prixMoyen = (cout, kwh) => (kwh > 0 ? fmtPrix.format(cout / kwh) + ' €' : '—');
+  $('#stats-prix-kwh').textContent = c.kwh ? prixMoyen(c.energie, c.kwh) : '—';
+  $('#stats-prix-kwh-detail').textContent = c.kwh ? `borne ${prixMoyen(c.energieBorne, kwhBorne)} · maison ${prixMoyen(c.energieMaison, kwhMaison)}` : '';
+
+  // 3. Énergie par mois (borne + maison empilées)
+  barresVerticales($('#stats-energie'), recents.filter((m) => m.electrique > 0).map((m) => ({
+    etiquette: moisCourt(m.mois), texte: euroOuTiret(m.electrique, fmtEuro),
+    aide: `${moisLisible(m.mois)} : borne ${euroOuTiret(m.borne)}, maison ${euroOuTiret(m.maison)}`,
+    segments: [{ valeur: m.borne, classe: 'trait-borne' }, { valeur: m.maison, classe: 'trait-maison' }]
+  })), 'Aucune recharge pour le moment.');
+
+  // 4. Km par semaine (relevés du lundi)
+  barresVerticales($('#stats-km'), semaines.slice(-NB_SEMAINES_GRAPHE).map((r) => {
+    const d = new Date(r.date + 'T12:00:00');
+    return {
+      etiquette: Number.isNaN(d.getTime()) ? '?' : `${d.getDate()}/${d.getMonth() + 1}`,
+      texte: fmtNombre.format(Math.round(nombre(r.kmSemaine))),
+      aide: `Semaine du relevé du ${dateLisible(r.date)} : ${fmtNombre.format(nombre(r.kmSemaine))} km`,
+      segments: [{ valeur: nombre(r.kmSemaine), classe: 'trait-borne' }]
+    };
+  }), 'Aucun relevé avec les km de la semaine.');
+
+  // 5. Répartition borne / maison en kWh
+  const totalKwh = kwhBorne + kwhMaison;
+  const pct = (x) => Math.round(x / totalKwh * 100);
+  $('#stats-repartition').replaceChildren(...(totalKwh > 0 ? [
+    el('i', { class: 'trait-borne', style: `flex-grow:${kwhBorne}` }),
+    el('i', { class: 'trait-maison', style: `flex-grow:${kwhMaison}` })
+  ] : []));
+  $('#stats-repartition').hidden = !(totalKwh > 0);
+  $('#stats-repartition-legende').replaceChildren(...(totalKwh > 0 ? [
+    el('span', {}, [el('i', { class: 'pastille pastille-borne' }), `Borne ${fmtNombre.format(kwhBorne)} kWh · ${pct(kwhBorne)} %`]),
+    el('span', {}, [el('i', { class: 'pastille pastille-maison' }), `Maison ${fmtNombre.format(kwhMaison)} kWh · ${100 - pct(kwhBorne)} %`])
+  ] : [el('span', {}, 'Aucune recharge pour le moment.')]));
+}
+
+/* ---------- v2.1 — Bilan de revente ----------
+   Deux situations :
+   - voiture encore là : simulation avec un prix ESTIMÉ (vehicule.reventeEstimee), qui n'entre pas dans le coût total ;
+   - voiture vendue : vente RÉELLE (vehicule.revente = { date, prix, km }), déduite du coût total partout. */
+
+// Phrase courte reprise dans Réglages et dans l'écran Détail.
+function texteRevente() {
+  const v = donnees.vehicule;
+  if (v.revente) return `Vendue le ${dateLisible(v.revente.date)} pour ${euroOuTiret(nombre(v.revente.prix), fmtEuro)}.`;
+  if (nombre(v.reventeEstimee)) return `Simulation : revente estimée à ${euroOuTiret(nombre(v.reventeEstimee), fmtEuro)}.`;
+  return 'Simuler un prix de revente, ou saisir la vente le jour venu.';
+}
+
+function afficherRevente() {
+  const c = calculer();
+  const v = donnees.vehicule;
+  const vendue = !!v.revente;
+  const prix = vendue ? nombre(v.revente.prix) : nombre(v.reventeEstimee);
+  const net = c.coutHorsRevente - prix;
+
+  $('#revente-simulation').hidden = vendue;
+  $('#revente-reelle').hidden = !vendue;
+  if (vendue) {
+    remplirResume('#revente-reelle-lignes', [
+      ['Date', dateLisible(v.revente.date) || '—'],
+      ['Prix de vente', euroOuTiret(prix)],
+      ['Kilométrage final', nombre(v.revente.km) ? fmtNombre.format(nombre(v.revente.km)) + ' km' : '—']
+    ]);
+  } else {
+    remplirParametres('#revente-estimee', ['reventeEstimee']);
+  }
+
+  const lignes = [
+    ['Coût total avant revente', euroOuTiret(c.coutHorsRevente), ''],
+    [vendue ? 'Revente' : 'Revente estimée', prix ? '−' + euroOuTiret(prix) : 'non renseignée', prix ? 'poste-gain' : 'poste-vide'],
+    ['Coût net de détention', prix ? euroOuTiret(net) : '—', 'poste-total'],
+    ['Au km', prix && c.kmParcourus ? euroOuTiret(net / c.kmParcourus) : '—', ''],
+    ['Économie diesel (déjà incluse)', euroOuTiret(c.economie), 'poste-gain']
+  ];
+  $('#revente-bilan').replaceChildren(...lignes.map(([titre, montant, classe]) =>
+    el('div', { class: 'poste ' + classe }, [el('dt', {}, titre), el('dd', {}, montant)])));
+
+  $('#revente-actions').replaceChildren(...(vendue ? [
+    el('button', { class: 'bouton', onclick: () => ouvrirVente() }, 'Modifier la vente'),
+    el('button', { class: 'bouton bouton-danger', onclick: annulerVente }, 'Annuler la vente')
+  ] : [el('button', { class: 'bouton bouton-principal', onclick: () => ouvrirVente() }, 'J’ai vendu la voiture…')]));
+  $('#revente-note').textContent = vendue
+    ? 'La vente est déduite du coût total sur l’Accueil et dans le Détail.'
+    : (c.kmParcourus ? `Au km : sur ${fmtNombre.format(c.kmParcourus)} km depuis l’achat. ` : '') + 'La saisie de la vente demande la date, le prix et le km final.';
+}
+
+function ouvrirVente() {
+  const f = $('#form-vente');
+  const r = donnees.vehicule.revente;
+  f.reset();
+  f.elements.date.value = r ? r.date : aujourdhui();
+  f.elements.prix.value = r ? r.prix : (nombre(donnees.vehicule.reventeEstimee) || '');
+  f.elements.km.value = r && r.km ? r.km : (calculer().kmActuel || '');
+  $('#dialog-vente').showModal();
+}
+
+async function enregistrerVente(e) {
+  e.preventDefault();
+  const f = e.target.elements;
+  const vente = { date: f.date.value, prix: nombre(f.prix.value), km: f.km.value ? nombre(f.km.value) : null };
+  const ok = await demanderConfirmation({
+    titre: 'Enregistrer la vente ?',
+    message: `${euroOuTiret(vente.prix)} le ${dateLisible(vente.date)}.\nCe montant sera déduit du coût total.`, bouton: 'Enregistrer'
+  });
+  if (!ok) return;
+  donnees.vehicule.revente = vente;
+  e.target.closest('dialog').close();
+  enregistrerEtAfficher();
+  notifier('C’est fait : vente enregistrée');
+}
+
+async function annulerVente() {
+  const ok = await demanderConfirmation({
+    titre: 'Annuler la vente ?', message: 'La vente saisie sera effacée : le coût total redeviendra celui d’avant la vente.',
+    bouton: 'Annuler la vente', danger: true
+  });
+  if (!ok) return;
+  donnees.vehicule.revente = null;
+  enregistrerEtAfficher();
+  notifier('C’est fait : vente annulée');
 }
 
 /* ---------- Réglages : véhicule, tarifs, calcul ---------- */
@@ -455,6 +672,21 @@ async function supprimerTarif(t) {
   notifier('C’est fait : tarif supprimé');
 }
 
+// Une ligne de Réglages : soit une clé de PARAMETRES (touchable), soit [libellé, valeur] (calculée, non touchable).
+function remplirParametres(sel, lignes) {
+  $(sel).replaceChildren(...lignes.map((l) => {
+    if (Array.isArray(l)) {
+      return el('li', { class: 'parametre parametre-calcule' }, [el('span', {}, l[0]), el('span', { class: 'parametre-valeur' }, l[1])]);
+    }
+    const p = PARAMETRES[l];
+    return el('li', {}, el('button', { class: 'parametre', onclick: () => ouvrirParametre(l), 'aria-label': 'Modifier : ' + p.libelle }, [
+      el('span', {}, p.libelle),
+      el('span', { class: 'parametre-valeur' }, p.afficher(valeurParametre(l))),
+      el('span', { class: 'parametre-chevron', 'aria-hidden': 'true' }, '›')
+    ]));
+  }));
+}
+
 const remplirResume = (sel, lignes) =>
   $(sel).replaceChildren(...lignes.flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, val)]));
 
@@ -464,19 +696,16 @@ function afficherReglages() {
     : 'Aucun export pour le moment.';
   const v = donnees.vehicule;
   const c = calculer();
-  remplirResume('#resume-vehicule', [
-    ['Nom', v.nom || '—'],
-    ['Date d’achat', dateLisible(v.dateAchat) || '—'],
+  // Retour n°18 : chaque paramètre est une ligne touchable ; les lignes « calculées » ne le sont pas.
+  remplirParametres('#resume-vehicule', [
+    'nom', 'dateAchat', 'prixVehicule', 'remise', 'aides', 'carteGrise',
     ['Prix d’acquisition', euroOuTiret(c.acquisition)],
-    ['Reprise (information)', euroOuTiret(nombre(v.reprise))],
+    'reprise',
     ['Reste payé après reprise', nombre(v.reprise) ? euroOuTiret(c.acquisition - nombre(v.reprise)) : '—'],
-    ['Km à l’achat', nombre(v.kmAchat) ? fmtNombre.format(nombre(v.kmAchat)) + ' km' : '—'],
-    ['Batterie', nombre(v.batterie) ? fmtNombre.format(nombre(v.batterie)) + ' kWh' : '—']
+    'kmAchat', 'batterie'
   ]);
-  remplirResume('#resume-calcul', [
-    ['Diesel de référence', fmtNombre.format(nombre(donnees.reglages.consoDiesel)) + ' L/100 km'],
-    ['Pertes recharge maison', fmtNombre.format(nombre(donnees.reglages.pertesMaison)) + ' %']
-  ]);
+  remplirParametres('#resume-calcul', ['consoDiesel', 'pertesMaison']);
+  $('#info-revente').textContent = texteRevente();
   afficherTarifs();
 }
 
@@ -485,6 +714,8 @@ function toutAfficher() {
   afficherHistorique();
   afficherDepenses();
   afficherDetail();
+  afficherStats();
+  afficherRevente();
   afficherReglages();
 }
 
@@ -627,49 +858,10 @@ function brancherReglages() {
   $('#btn-nouveau-tarif').addEventListener('click', () => ouvrirTarif());
   $('#form-tarif').addEventListener('submit', enregistrerTarif);
 
-  // Véhicule : formulaire prérempli, enregistré après confirmation.
-  const CHAMPS_VEHICULE = ['nom', 'dateAchat', 'prixVehicule', 'remise', 'aides', 'carteGrise', 'reprise', 'kmAchat', 'batterie'];
-  const CHAMPS_TEXTE = ['nom', 'dateAchat'];
-  $('#btn-vehicule').addEventListener('click', () => {
-    const f = $('#form-vehicule');
-    f.reset();
-    CHAMPS_VEHICULE.forEach((k) => {
-      const val = donnees.vehicule[k];
-      f.elements[k].value = val === null || val === undefined || (val === 0 && !CHAMPS_TEXTE.includes(k)) ? '' : val;
-    });
-    $('#dialog-vehicule').showModal();
-  });
-  $('#form-vehicule').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target.elements;
-    const ok = await demanderConfirmation({ titre: 'Enregistrer le véhicule ?', message: 'Le prix d’acquisition et le coût total seront recalculés.', bouton: 'Enregistrer' });
-    if (!ok) return;
-    CHAMPS_VEHICULE.forEach((k) => {
-      donnees.vehicule[k] = CHAMPS_TEXTE.includes(k) ? f[k].value.trim() : (k === 'batterie' && f[k].value === '' ? null : nombre(f[k].value));
-    });
-    e.target.closest('dialog').close();
-    enregistrerEtAfficher();
-    notifier('C’est fait : véhicule enregistré');
-  });
-
-  // Calcul : consommation du diesel de référence et pertes de recharge.
-  $('#btn-calcul').addEventListener('click', () => {
-    const f = $('#form-calcul');
-    f.elements.consoDiesel.value = donnees.reglages.consoDiesel;
-    f.elements.pertesMaison.value = donnees.reglages.pertesMaison;
-    $('#dialog-calcul').showModal();
-  });
-  $('#form-calcul').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target.elements;
-    const ok = await demanderConfirmation({ titre: 'Enregistrer ces réglages ?', message: 'L’économie et les coûts seront recalculés pour toutes les recharges.', bouton: 'Enregistrer' });
-    if (!ok) return;
-    donnees.reglages.consoDiesel = nombre(f.consoDiesel.value);
-    donnees.reglages.pertesMaison = nombre(f.pertesMaison.value);
-    e.target.closest('dialog').close();
-    enregistrerEtAfficher();
-    notifier('C’est fait : réglages enregistrés');
-  });
+  // Véhicule, calcul, revente estimée : une petite fenêtre par paramètre (retour n°18).
+  $('#form-parametre').addEventListener('submit', enregistrerParametre);
+  // Vente réelle : saisie, modification.
+  $('#form-vente').addEventListener('submit', enregistrerVente);
 
   $('#btn-exporter').addEventListener('click', () => {
     donnees.dernierExport = new Date().toISOString();
@@ -752,6 +944,79 @@ function brancherReglages() {
   });
 }
 
+/* ---------- v2.1 — Un paramètre à la fois (retour n°18) ----------
+   PARAMETRES décrit chaque réglage modifiable : où il est rangé (vehicule ou reglages),
+   son libellé, le type de champ, son unité et comment l'afficher.
+   Ajouter un réglage plus tard = ajouter une ligne ici, puis sa clé dans afficherReglages(). */
+const euroParam = (n) => (n === null || n === undefined || n === '' ? '—' : fmtEuro2.format(nombre(n)));
+const PARAMETRES = {
+  nom:          { objet: 'vehicule', libelle: 'Nom affiché', type: 'text', afficher: (x) => x || '—' },
+  dateAchat:    { objet: 'vehicule', libelle: 'Date d’achat', type: 'date', afficher: (x) => dateLisible(x) || '—' },
+  prixVehicule: { objet: 'vehicule', libelle: 'Prix du véhicule', unite: '€', afficher: euroParam },
+  remise:       { objet: 'vehicule', libelle: 'Remise commerciale', unite: '€', aide: 'Déduite du prix d’acquisition.', afficher: euroParam },
+  aides:        { objet: 'vehicule', libelle: 'Aides (bonus, prime)', unite: '€', aide: 'Déduites du prix d’acquisition.', afficher: euroParam },
+  carteGrise:   { objet: 'vehicule', libelle: 'Carte grise', unite: '€', aide: 'Ajoutée au prix d’acquisition.', afficher: euroParam },
+  reprise:      { objet: 'vehicule', libelle: 'Reprise (information)', unite: '€', aide: 'Affichée pour information, non déduite du coût.', afficher: euroParam },
+  kmAchat:      { objet: 'vehicule', libelle: 'Km à l’achat', unite: 'km', afficher: (x) => (nombre(x) ? fmtNombre.format(nombre(x)) + ' km' : '—') },
+  batterie:     { objet: 'vehicule', libelle: 'Batterie', unite: 'kWh', facultatif: true, aide: 'Facultatif : laisse vide si tu ne la connais pas.',
+                  afficher: (x) => (nombre(x) ? fmtNombre.format(nombre(x)) + ' kWh' : '—') },
+  reventeEstimee: { objet: 'vehicule', libelle: 'Prix de revente estimé', unite: '€', facultatif: true,
+                  aide: 'Simulation seulement : n’entre pas dans le coût total. Laisse vide pour l’effacer.', afficher: euroParam },
+  consoDiesel:  { objet: 'reglages', libelle: 'Diesel de référence', unite: 'L/100 km', obligatoire: true,
+                  aide: 'Consommation de la voiture diesel qui sert de comparaison.', afficher: (x) => fmtNombre.format(nombre(x)) + ' L/100 km' },
+  pertesMaison: { objet: 'reglages', libelle: 'Pertes recharge maison', unite: '%', obligatoire: true,
+                  aide: 'Pourcentage ajouté aux kWh rechargés à la maison.', afficher: (x) => fmtNombre.format(nombre(x)) + ' %' }
+};
+
+const valeurParametre = (cle) => donnees[PARAMETRES[cle].objet][cle];
+
+function ouvrirParametre(cle) {
+  const p = PARAMETRES[cle];
+  const form = $('#form-parametre');
+  const champ = $('#parametre-champ');
+  form.reset();
+  form.dataset.cle = cle;
+  $('#parametre-titre').textContent = 'Modifier : ' + p.libelle.toLowerCase();
+  $('#parametre-libelle').textContent = p.libelle + (p.unite ? ` (${p.unite})` : '');
+  $('#parametre-aide').textContent = p.aide || '';
+  const type = p.type || 'number';
+  champ.type = type;
+  // Champ chiffré : step="any" accepte les décimales, inputmode ouvre le pavé numérique de l'iPhone.
+  if (type === 'number') { champ.step = 'any'; champ.min = '0'; champ.inputMode = 'decimal'; }
+  else { champ.removeAttribute('step'); champ.removeAttribute('min'); champ.inputMode = type === 'text' ? 'text' : ''; }
+  champ.maxLength = type === 'text' ? 40 : 524288;
+  champ.required = !!p.obligatoire;
+  const val = valeurParametre(cle);
+  // Un montant à 0 s'affiche vide (plus clair que « 0 ») ; les champs facultatifs vides restent vides.
+  champ.value = val === null || val === undefined || (type === 'number' && !p.obligatoire && nombre(val) === 0) ? '' : val;
+  $('#dialog-parametre').showModal();
+  champ.focus();
+}
+
+async function enregistrerParametre(e) {
+  e.preventDefault();
+  const form = e.target;
+  const cle = form.dataset.cle;
+  const p = PARAMETRES[cle];
+  const brut = $('#parametre-champ').value;
+  const type = p.type || 'number';
+  let valeur;
+  if (type === 'text' || type === 'date') valeur = brut.trim();
+  else if (brut === '' && p.facultatif) valeur = null;   // « vide » = non renseigné (batterie, revente estimée)
+  else valeur = nombre(brut);
+  const avant = valeurParametre(cle);
+  if (String(avant ?? '') === String(valeur ?? '')) { form.closest('dialog').close(); return; }  // rien n'a changé
+  const ok = await demanderConfirmation({
+    titre: 'Enregistrer ce changement ?',
+    message: `${p.libelle} : ${p.afficher(avant)} → ${p.afficher(valeur)}`, bouton: 'Enregistrer'
+  });
+  if (!ok) return;
+  donnees[p.objet][cle] = valeur;
+  form.closest('dialog').close();
+  enregistrerEtAfficher();
+  notifier('C’est fait : ' + p.libelle.toLowerCase() + ' enregistré');
+}
+
 /* ---------- 7. Navigation et démarrage ---------- */
 
 function naviguer() {
@@ -759,7 +1024,9 @@ function naviguer() {
   const existe = document.getElementById('ecran-' + ecran) ? ecran : 'accueil';
   document.querySelectorAll('.ecran').forEach((s) => { s.hidden = s.id !== 'ecran-' + existe; });
   document.querySelectorAll('.nav a').forEach((a) => {
-    const actif = a.dataset.ecran === (existe === 'detail' ? 'accueil' : existe);  // le Détail dépend de l'Accueil
+    // Le Détail dépend de l'Accueil, le Bilan de revente des Réglages : leur onglet reste allumé.
+    const parent = { detail: 'accueil', revente: 'reglages' }[existe] || existe;
+    const actif = a.dataset.ecran === parent;
     a.classList.toggle('actif', actif);
     if (actif) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });

@@ -29,7 +29,8 @@ const Storage = (() => {
         reprise: 0,        // € , affichée pour information seulement
         kmAchat: 0,
         batterie: null,    // kWh utiles (facultatif, schéma 2)
-        revente: null      // { date, prix, km } le jour où tu vends
+        revente: null,     // { date, prix, km } le jour où tu vends
+        reventeEstimee: null // € : simulation « si je la vendais » (facultatif, ajouté en v2.1, n'entre pas dans le coût)
       },
       recharges: [],       // { id, date, type: 'borne'|'maison', kwh, cout, km, note }
       releves: [],         // { id, date, km, kmSemaine, batterie, autonomie }
@@ -75,6 +76,7 @@ const Storage = (() => {
 
   // MIGRATION : met à niveau un fichier créé par une version plus ancienne.
   // Schéma 1 -> 2 : les tarifs reçoivent un id (pour pouvoir les modifier), le véhicule un champ « batterie ».
+  // v2.1 reste au schéma 2 : « reventeEstimee » est un champ FACULTATIF ajouté par completer(), il ne sert qu’à l’écran « Bilan de revente ».
   // Rien n'est supprimé ni recalculé : on ne fait qu'AJOUTER. Un fichier plus récent que l'appli est refusé.
   function migrer(d) {
     const version = Number(d.schema) || 1;

@@ -57,7 +57,7 @@
         <a class="carte carte-lien" href="#detail" aria-label="Coût total : voir le détail">
           <div class="libelle">Coût total</div>
           <div class="valeur num" id="kpi-cout-total">—</div>
-          <div class="detail" id="kpi-cout-total-detail"></div>
+          <div class="detail">Voir le détail</div>
           <span class="chevron" aria-hidden="true">›</span>
         </a>
         <div class="carte">
@@ -95,6 +95,11 @@
         </div>
       </div>
       <p class="detail" id="detail-note"></p>
+      <a class="carte carte-lien" href="#revente">
+        <div class="libelle">Bilan de revente</div>
+        <div class="detail" id="detail-revente">Simuler un prix de revente ou saisir la vente.</div>
+        <span class="chevron" aria-hidden="true">›</span>
+      </a>
     </section>
 
     <!-- ============ ÉCRAN RECHARGES ET RELEVÉS ============ -->
@@ -110,10 +115,71 @@
       <ul class="liste" id="liste-historique"></ul>
     </section>
 
-    <!-- ============ ÉCRANS DE LA VERSION 2 ============ -->
+    <!-- ============ ÉCRAN STATISTIQUES (v2.1) ============
+         Les graphiques sont de simples <div> dont la hauteur ou la largeur est un pourcentage,
+         calculé dans app.js (afficherStats). Aucune bibliothèque : rien à télécharger. -->
     <section id="ecran-stats" class="ecran" hidden>
       <h1>Statistiques</h1>
-      <p class="carte">Graphiques et bilan détaillé : prévus dans la version 2.</p>
+
+      <div class="carte">
+        <div class="libelle">Économisé depuis l'achat</div>
+        <div class="valeur-heros num" id="stats-economie">—</div>
+        <div class="detail" id="stats-economie-detail"></div>
+        <h2 class="titre-graphe">Gain mois par mois</h2>
+        <div class="gain-mois" id="stats-gain"></div>
+        <div class="legende">
+          <span><i class="pastille pastille-diesel"></i><span id="legende-diesel">Diesel (estimé)</span></span>
+          <span><i class="pastille pastille-borne"></i>Électrique</span>
+        </div>
+      </div>
+
+      <div class="grille-kpi">
+        <div class="carte"><div class="libelle">Énergie au 100 km</div><div class="valeur num" id="stats-cout100">—</div></div>
+        <div class="carte"><div class="libelle">Conso moyenne</div><div class="valeur num" id="stats-conso">—</div><div class="detail">kWh/100 km</div></div>
+        <div class="carte"><div class="libelle">Km par semaine</div><div class="valeur num" id="stats-km-semaine">—</div><div class="detail" id="stats-km-semaine-detail">moyenne des relevés</div></div>
+        <div class="carte"><div class="libelle">Prix moyen du kWh</div><div class="valeur num" id="stats-prix-kwh">—</div><div class="detail" id="stats-prix-kwh-detail"></div></div>
+      </div>
+
+      <div class="grille-graphes">
+        <div class="carte">
+          <h2 class="titre-graphe">Énergie par mois</h2>
+          <div class="barres" id="stats-energie"></div>
+          <div class="legende">
+            <span><i class="pastille pastille-borne"></i>Borne</span>
+            <span><i class="pastille pastille-maison"></i>Maison</span>
+          </div>
+        </div>
+        <div class="carte">
+          <h2 class="titre-graphe">Km par semaine <span class="libelle">(relevés du lundi)</span></h2>
+          <div class="barres" id="stats-km"></div>
+        </div>
+      </div>
+
+      <div class="carte">
+        <h2 class="titre-graphe">Borne ou maison (kWh)</h2>
+        <div class="repartition" id="stats-repartition"></div>
+        <div class="legende" id="stats-repartition-legende"></div>
+      </div>
+    </section>
+
+    <!-- ============ ÉCRAN BILAN DE REVENTE (v2.1, ouvert depuis Réglages ou le Détail) ============ -->
+    <section id="ecran-revente" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Bilan de revente</h1>
+      <div class="carte bloc" id="revente-simulation">
+        <div class="libelle">Simulation : si je la vendais</div>
+        <ul class="parametres" id="revente-estimee"></ul>
+        <p class="detail">Mémorisé, mais n'entre pas dans le coût total tant que la vente n'est pas saisie.</p>
+      </div>
+      <div class="carte bloc" id="revente-reelle" hidden>
+        <div class="libelle">Vente enregistrée</div>
+        <dl class="resume" id="revente-reelle-lignes"></dl>
+      </div>
+      <div class="carte">
+        <dl class="lignes-cout" id="revente-bilan"></dl>
+      </div>
+      <div class="actions-ligne" id="revente-actions"></div>
+      <p class="detail" id="revente-note"></p>
     </section>
     <section id="ecran-entretien" class="ecran" hidden>
       <div class="entete-ecran">
@@ -158,9 +224,15 @@
 
       <div class="carte bloc">
         <h2>Véhicule</h2>
-        <dl class="resume" id="resume-vehicule"></dl>
+        <p class="detail">Touche une ligne pour la modifier.</p>
+        <ul class="parametres" id="resume-vehicule"></ul>
+      </div>
+
+      <div class="carte bloc">
+        <h2>Revente</h2>
+        <p class="detail" id="info-revente"></p>
         <div class="actions-ligne">
-          <button class="bouton" id="btn-vehicule">Modifier le véhicule</button>
+          <a class="bouton" href="#revente">Ouvrir le bilan de revente</a>
         </div>
       </div>
 
@@ -181,10 +253,8 @@
 
       <div class="carte bloc">
         <h2>Calcul</h2>
-        <dl class="resume" id="resume-calcul"></dl>
-        <div class="actions-ligne">
-          <button class="bouton" id="btn-calcul">Modifier</button>
-        </div>
+        <p class="detail">Touche une ligne pour la modifier.</p>
+        <ul class="parametres" id="resume-calcul"></ul>
       </div>
     </section>
 
@@ -264,18 +334,13 @@
   </form>
 </dialog>
 
-<dialog id="dialog-vehicule">
-  <form method="dialog" id="form-vehicule">
-    <h2>Modifier le véhicule</h2>
-    <label>Nom affiché <input type="text" name="nom" maxlength="40"></label>
-    <label>Date d'achat <input type="date" name="dateAchat"></label>
-    <label>Prix du véhicule (€) <input type="number" name="prixVehicule" step="any" min="0" inputmode="decimal"></label>
-    <label>Remise commerciale (€, déduite) <input type="number" name="remise" step="any" min="0" inputmode="decimal"></label>
-    <label>Aides : bonus, prime (€, déduites) <input type="number" name="aides" step="any" min="0" inputmode="decimal"></label>
-    <label>Carte grise (€, ajoutée) <input type="number" name="carteGrise" step="any" min="0" inputmode="decimal"></label>
-    <label>Reprise de l'ancien véhicule (€, information) <input type="number" name="reprise" step="any" min="0" inputmode="decimal"></label>
-    <label>Kilométrage à l'achat <input type="number" name="kmAchat" step="any" min="0" inputmode="numeric"></label>
-    <label>Capacité de la batterie (kWh, facultatif) <input type="number" name="batterie" step="any" min="0" inputmode="decimal"></label>
+<!-- Petite fenêtre « un seul paramètre » (retour n°18) : son titre, son champ et son aide
+     sont remplis par app.js (ouvrirParametre) selon la ligne touchée dans Réglages. -->
+<dialog id="dialog-parametre" class="dialog-parametre">
+  <form method="dialog" id="form-parametre">
+    <h2 id="parametre-titre"></h2>
+    <label><span id="parametre-libelle"></span> <input name="valeur" id="parametre-champ"></label>
+    <p class="detail" id="parametre-aide"></p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
@@ -283,11 +348,13 @@
   </form>
 </dialog>
 
-<dialog id="dialog-calcul">
-  <form method="dialog" id="form-calcul">
-    <h2>Réglages de calcul</h2>
-    <label>Consommation de la voiture diesel de référence (L/100 km) <input type="number" name="consoDiesel" step="any" min="0" inputmode="decimal" required></label>
-    <label>Pertes de recharge à la maison (%) <input type="number" name="pertesMaison" step="any" min="0" inputmode="decimal" required></label>
+<dialog id="dialog-vente">
+  <form method="dialog" id="form-vente">
+    <h2>J'ai vendu la voiture</h2>
+    <label>Date de la vente <input type="date" name="date" required></label>
+    <label>Prix de vente (€) <input type="number" name="prix" step="any" min="0" inputmode="decimal" required></label>
+    <label>Kilométrage final <input type="number" name="km" step="any" min="0" inputmode="numeric"></label>
+    <p class="detail">Le prix est déduit du coût total. Tu pourras modifier ou annuler la vente ensuite.</p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>

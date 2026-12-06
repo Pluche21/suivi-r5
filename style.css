@@ -18,6 +18,9 @@
   --accent-doux: rgba(255, 199, 44, .12);
   --vert: #4ADE80;            /* économies */
   --rouge: #F87171;           /* dépenses / suppression */
+  --serie-borne: #FFC72C;     /* graphiques : borne / électrique (jaune de la R5) */
+  --serie-maison: #8AB4F8;    /* graphiques : recharge maison (bleu) */
+  --serie-diesel: #6B6F78;    /* graphiques : diesel estimé (gris, volontairement neutre) */
   --rayon: 22px;
   --police: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
 }
@@ -34,6 +37,9 @@
     --accent-doux: rgba(230, 170, 0, .16);
     --vert: #15803D;
     --rouge: #B91C1C;
+    --serie-borne: #E0A800;
+    --serie-maison: #2563EB;
+    --serie-diesel: #8A8F99;
   }
 }
 
@@ -276,3 +282,65 @@ dialog label.case input { width: 22px; min-height: 22px; height: 22px; accent-co
 @media (max-width: 760px) { .grille-detail { gap: 10px; } }
 .lignes-cout .poste.a-sous { border-bottom: 0; padding-bottom: 4px; }
 .lignes-cout .poste-sous { margin: 0; padding-top: 0; }
+
+
+/* ---------- v2.1 : Réglages touchables, Statistiques, Bilan de revente ---------- */
+
+/* Ligne de Réglages touchable (retour n°18) : tout le rang est un bouton de 48 px mini */
+.parametres { list-style: none; margin: 0; padding: 0; }
+.parametre {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 4px;
+  background: none; border: 0; border-bottom: 1px solid var(--bordure); color: var(--texte);
+  font: 15px var(--police); text-align: left; cursor: pointer; border-radius: 0;
+}
+.parametres li:last-child .parametre { border-bottom: 0; }
+button.parametre:hover { background: var(--surface-2); }
+.parametre > span:first-child { flex: 1; color: var(--texte-2); }
+.parametre-valeur { font-variant-numeric: tabular-nums; text-align: right; }
+.parametre-chevron { color: var(--accent); font-size: 22px; line-height: 1; }
+@media (prefers-color-scheme: light) { .parametre-chevron { color: #8A6400; } }
+.parametre-calcule { cursor: default; }
+.parametre-calcule .parametre-valeur { color: var(--texte-2); }
+.parametre-calcule::after { content: ''; width: 12px; }   /* aligne avec les lignes à chevron */
+.dialog-parametre { width: min(380px, calc(100vw - 32px)); }
+
+/* Petites grilles de l'écran Statistiques */
+.titre-graphe { margin: 16px 0 6px; }
+.carte > .titre-graphe:first-child { margin-top: 0; }
+.grille-kpi { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.grille-graphes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .grille-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .grille-graphes { grid-template-columns: 1fr; gap: 12px; } }
+
+/* Légendes : toujours présentes (couleur + mot, jamais la couleur seule) */
+.legende { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--texte-2); margin-top: 8px; }
+.pastille { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; vertical-align: baseline; }
+.pastille-borne, .trait-borne { background: var(--serie-borne); }
+.pastille-maison, .trait-maison { background: var(--serie-maison); }
+.pastille-diesel, .trait-diesel { background: var(--serie-diesel); }
+
+/* Gain mois par mois : mois | deux traits (diesel au-dessus, électrique dessous) | gain */
+.gain-mois { display: grid; grid-template-columns: 5em minmax(0, 1fr) 4.6em; gap: 8px 10px; align-items: center; font-size: 13px; margin-top: 8px; }
+.gain-mois-nom { color: var(--texte-2); white-space: nowrap; }
+.gain-mois-barres { display: flex; flex-direction: column; gap: 3px; min-height: 22px; justify-content: center; }
+.gain-mois-barres i { display: block; height: 9px; border-radius: 0 5px 5px 0; min-width: 2px; }
+.gain-mois-valeur { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--vert); }
+.gain-mois-valeur.negatif { color: var(--rouge); }
+.gain-mois > .vide { grid-column: 1 / -1; padding: 12px; }
+
+/* Barres verticales (énergie par mois, km par semaine) */
+.barres { display: flex; align-items: stretch; gap: 8px; height: 170px; margin-top: 8px; }
+.barre { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.barre-valeur { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.barre-pile { width: 100%; max-width: 44px; display: flex; flex-direction: column-reverse; gap: 2px; min-height: 2px; }
+.barre-pile i { display: block; border-radius: 4px 4px 0 0; min-height: 2px; }   /* 2 px d'écart entre segments */
+.barre-etiquette { font-size: 11px; color: var(--texte-2); white-space: nowrap; }
+.barres > .vide { width: 100%; align-self: center; padding: 0; }
+
+/* Répartition borne / maison */
+.repartition { display: flex; gap: 2px; height: 16px; border-radius: 8px; overflow: hidden; margin: 8px 0 4px; }
+.repartition[hidden] { display: none; }
+
+/* Bilan de revente */
+.poste-gain dd { color: var(--vert); }
+.actions-ligne .bouton { text-decoration: none; }
+.bloc[hidden] { display: none; }   /* sans cette ligne, display:flex de .bloc l’emporterait sur l’attribut hidden */
