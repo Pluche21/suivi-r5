@@ -271,7 +271,7 @@ async function supprimer(liste, id, description) {
   });
   if (!ok) return;
   donnees[liste] = donnees[liste].filter((x) => x.id !== id);
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : élément supprimé');
 }
 
@@ -549,18 +549,23 @@ function statsParLieu(d = donnees) {
 const moisSuivant = (m) => { const [a, n] = m.split('-').map(Number); return n === 12 ? `${a + 1}-01` : `${a}-${String(n + 1).padStart(2, '0')}`; };
 
 // v2.2 (retour n°20) — Surcoût moyen de la recharge maison sur la facture d'électricité, par mois.
-// On ne compte que les mois COMPLETS de détention : du mois qui suit l'achat (ou le mois d'achat s'il a eu lieu le 1er)
-// jusqu'au mois dernier. Tant qu'aucun mois n'est complet, on montre le mois en cours.
+// On ne compte que les mois COMPLETS de détention : du mois qui suit l'achat (ou le mois d'achat s'il a eu lieu le 1er ;
+// sans date d'achat, le mois qui suit la première recharge) jusqu'au mois dernier, ou jusqu'au mois de la vente.
+// Tant qu'aucun mois n'est complet, on montre le mois en cours.
 // mois = résultat de statsParMois(). Renvoie null s'il n'y a rien à dire.
 function surcoutMaison(mois, d = donnees) {
   const maisonDe = Object.fromEntries(mois.map((m) => [m.mois, m.maison]));
   const courant = aujourdhui().slice(0, 7);
   const achat = /^\d{4}-\d{2}-\d{2}$/.test(d.vehicule.dateAchat || '') ? d.vehicule.dateAchat : '';
   const premierAvecRecharge = mois.find((m) => m.electrique > 0);
-  let debut = achat ? (achat.slice(8) === '01' ? achat.slice(0, 7) : moisSuivant(achat.slice(0, 7))) : (premierAvecRecharge || {}).mois;
+  const debut = achat ? (achat.slice(8) === '01' ? achat.slice(0, 7) : moisSuivant(achat.slice(0, 7)))
+    : (premierAvecRecharge ? moisSuivant(premierAvecRecharge.mois) : '');
   if (!debut) return null;
+  // Voiture vendue : la période s'arrête au mois de la vente (inclus), sinon des mois à 0 € feraient baisser la moyenne.
+  const venteMois = String((d.vehicule.revente || {}).date || '').slice(0, 7);
+  const fin = /^\d{4}-\d{2}$/.test(venteMois) && venteMois < courant ? moisSuivant(venteMois) : courant;
   const liste = [];
-  for (let m = debut; m < courant && liste.length < 1200; m = moisSuivant(m)) liste.push(m);
+  for (let m = debut; m < fin && liste.length < 1200; m = moisSuivant(m)) liste.push(m);
   if (!liste.length) {
     const enCours = maisonDe[courant] || 0;
     return enCours ? { moyenne: enCours, texte: 'ce mois-ci (mois en cours), pertes incluses' } : null;
@@ -642,7 +647,7 @@ async function enregistrerVente(e) {
   if (!ok) return;
   donnees.vehicule.revente = vente;
   e.target.closest('dialog').close();
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : vente enregistrée');
 }
 
@@ -653,7 +658,7 @@ async function annulerVente() {
   });
   if (!ok) return;
   donnees.vehicule.revente = null;
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : vente annulée');
 }
 
@@ -738,7 +743,7 @@ async function enregistrerTarif(e) {
     ? donnees.tarifs[type].map((x) => (x.id === idModif ? tarif : x))
     : donnees.tarifs[type].concat(tarif);
   form.closest('dialog').close();
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier(idModif ? 'C’est fait : tarif modifié' : 'C’est fait : tarif ajouté');
 }
 
@@ -751,7 +756,7 @@ async function supprimerTarif(t) {
   });
   if (!ok) return;
   donnees.tarifs[ongletTarif] = donnees.tarifs[ongletTarif].filter((x) => x.id !== t.id);
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : tarif supprimé');
 }
 
@@ -805,9 +810,19 @@ function toutAfficher() {
   afficherReglages();
 }
 
+// Renvoie false si le navigateur a refusé d'écrire (stockage plein) : la modification est alors annulée
+// à l'écran aussi (on relit ce qui est vraiment enregistré), et l'appelant n'affiche pas « C'est fait ».
 function enregistrerEtAfficher() {
-  Storage.sauvegarder(donnees);
+  try {
+    Storage.sauvegarder(donnees);
+  } catch (e) {
+    donnees = Storage.charger();
+    toutAfficher();
+    informer('Enregistrement impossible', 'Le stockage du navigateur est plein : la modification n’a pas été gardée. Retire la photo de l’accueil (Réglages) pour libérer de la place, puis recommence.');
+    return false;
+  }
   toutAfficher();
+  return true;
 }
 
 /* ---------- 4. Confirmation et message « C'est fait » ---------- */
@@ -925,7 +940,7 @@ async function enregistrerFormulaire(e, construire) {
   // Le mois de la saisie s'ouvre, pour qu'elle reste visible (même si sa date a changé de mois).
   if (/^\d{4}-\d{2}/.test(objet.date || '')) moisOuverts[liste + ':' + objet.date.slice(0, 7)] = true;
   form.closest('dialog').close();
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier(idModif ? 'C’est fait : modification enregistrée' : 'C’est fait : ajout enregistré');
 }
 
@@ -992,7 +1007,8 @@ function brancherReglages() {
     const ok = await demanderConfirmation({
       titre: 'Remplacer les données ?',
       message: `Fichier « ${fichier.name.slice(0, 60)} » :\n${resumeDonnees(nouvelles)}\n\nSur cet appareil actuellement :\n${resumeDonnees(donnees)}\n\n` +
-        'Les données de cet appareil seront remplacées par celles du fichier. Une copie de secours des données actuelles est gardée dans le navigateur.',
+        'Les données de cet appareil seront remplacées par celles du fichier.' +
+        (donnees.recharges.length || donnees.releves.length || donnees.depenses.length ? ' Une copie de secours des données actuelles est gardée dans le navigateur.' : ''),
       bouton: 'Remplacer', danger: true
     });
     if (!ok) return;
@@ -1068,16 +1084,20 @@ function sauvegarderFichier() {
   let fichier = null;
   try { fichier = new File([texte], nom, { type: 'application/json' }); } catch (e) { /* très vieux navigateur */ }
   if (tactile && fichier && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    // La feuille de partage ne dit pas OÙ le fichier est allé (Fichiers, Mail, AirDrop...) : le message le rappelle.
     navigator.share({ files: [fichier] })
-      .then(() => sauvegardeFaite('C’est fait : sauvegarde enregistrée'))
+      .then(() => sauvegardeFaite('C’est fait : sauvegarde partagée (vérifie qu’elle est dans Fichiers)'))
       .catch((err) => {
         // AbortError = feuille fermée sans rien choisir : pas une erreur, et pas une sauvegarde non plus.
-        if (err && err.name === 'AbortError') notifier('Sauvegarde annulée');
-        else telechargerFichier(texte, nom);
+        if (err && err.name === 'AbortError') { notifier('Sauvegarde annulée'); return; }
+        // Autre erreur : on tente un téléchargement, mais sans le compter comme sauvegarde (non garanti dans l'app installée).
+        telechargerFichier(texte, nom);
+        informer('Partage impossible', 'Le fichier a été proposé en téléchargement. Vérifie qu’il est bien dans Fichiers : le rappel de sauvegarde reste affiché.');
       });
     return;
   }
   telechargerFichier(texte, nom);
+  sauvegardeFaite('C’est fait : fichier téléchargé');
 }
 
 function telechargerFichier(texte, nom) {
@@ -1085,7 +1105,6 @@ function telechargerFichier(texte, nom) {
   const a = el('a', { href: url, download: nom });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);   // laisse au navigateur le temps de lire le fichier
-  sauvegardeFaite('C’est fait : fichier téléchargé');
 }
 
 function sauvegardeFaite(message) {
@@ -1177,7 +1196,7 @@ async function enregistrerParametre(e) {
   if (!ok) return;
   donnees[p.objet][cle] = valeur;
   form.closest('dialog').close();
-  enregistrerEtAfficher();
+  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : ' + p.libelle.toLowerCase() + ' enregistré');
 }
 

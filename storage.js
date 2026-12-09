@@ -67,7 +67,10 @@ const Storage = (() => {
      nettoyer() reconstruit un objet PROPRE champ par champ (liste blanche) :
      un champ inconnu est jeté, un champ absent prend sa valeur par défaut.
      strict = true  : la première valeur invalide lève une erreur qui dit laquelle (import d'un fichier).
-     strict = false : la valeur invalide est remplacée par une valeur sûre (lecture au démarrage). */
+     strict = false : la valeur invalide est remplacée par une valeur sûre (lecture au démarrage).
+     Règle importante : ce que le mode tolérant produit passe TOUJOURS le mode strict. Sinon une sauvegarde
+     faite par l'appli pourrait être refusée à la restauration. Exemple : une date vide est acceptée partout
+     (l'élément va dans « Sans date »), une date mal écrite est refusée à l'import et vidée au démarrage. */
   function nettoyer(brut, strict) {
     const probleme = (ou, quoi, secours) => {
       if (strict) throw new Error(`${ou} : ${quoi}.`);
@@ -75,21 +78,24 @@ const Storage = (() => {
       return secours;
     };
     // Nombre ≥ 0 (accepte "12,5" écrit en texte). vide -> null si facultatif.
+    // max : seulement là où les formulaires ont la même limite (batterie 100 %, pertes 100 %, rappel 365 jours).
     const num = (v, ou, quoi, { facultatif = true, max = 1e9, defaut = 0 } = {}) => {
       if (v === null || v === undefined || v === '') return facultatif ? null : probleme(ou, quoi + ' manquant', defaut);
       const n = typeof v === 'number' ? v : (typeof v === 'string' ? Number(v.replace(',', '.')) : NaN);
-      if (!Number.isFinite(n) || n < 0 || n > max) return probleme(ou, quoi + ' invalide (' + String(v).slice(0, 20) + ')', facultatif ? null : defaut);
+      if (!Number.isFinite(n) || n < 0) return probleme(ou, quoi + ' invalide (' + String(v).slice(0, 20) + ')', facultatif ? null : defaut);
+      if (n > max) return probleme(ou, quoi + ' trop grand (' + String(v).slice(0, 20) + ', maximum ' + max + ')', max);
       return n;
     };
     // Date réelle du calendrier : « 2026-02-31 » ou « 2026-13 » sont refusés.
     const existe = (a, m, j = 1) => { const x = new Date(Date.UTC(a, m - 1, j)); return x.getUTCMonth() === m - 1 && x.getUTCDate() === j; };
-    const motif = (v, re, ou, quoi, facultatif) => {
-      if ((v === null || v === undefined || v === '') && facultatif) return '';
+    // Vide : accepté (rendu ''). Mal écrit : refusé en strict, vidé en tolérant.
+    const motif = (v, re, ou, quoi) => {
+      if (v === null || v === undefined || v === '') return '';
       if (typeof v === 'string' && re.test(v) && existe(...v.split('-').map(Number))) return v;
-      return probleme(ou, quoi + ' invalide (' + String(v ?? 'absente').slice(0, 20) + ')', typeof v === 'string' ? v : '');
+      return probleme(ou, quoi + ' invalide (' + String(v).slice(0, 20) + ')', '');
     };
-    const date = (v, ou, facultatif = false) => motif(v, /^\d{4}-\d{2}-\d{2}$/, ou, 'date', facultatif);
-    const mois = (v, ou) => motif(v, /^\d{4}-\d{2}$/, ou, 'mois', false);
+    const date = (v, ou) => motif(v, /^\d{4}-\d{2}-\d{2}$/, ou, 'date');
+    const mois = (v, ou) => motif(v, /^\d{4}-\d{2}$/, ou, 'mois');
     const texte = (v, max, defaut = '') => (typeof v === 'string' ? v.trim().slice(0, max) : (typeof v === 'number' ? String(v) : defaut));
     const objet = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
     const liste = (v, ou) => {
@@ -113,14 +119,14 @@ const Storage = (() => {
     const v = objet(brut.vehicule);
     const vehicule = {
       nom: texte(v.nom, 40, vide.vehicule.nom) || vide.vehicule.nom,
-      dateAchat: date(v.dateAchat, 'Véhicule', true),
+      dateAchat: date(v.dateAchat, 'Véhicule'),
       prixVehicule: num(v.prixVehicule, 'Véhicule', 'prix') ?? 0,
       remise: num(v.remise, 'Véhicule', 'remise') ?? 0,
       aides: num(v.aides, 'Véhicule', 'aides') ?? 0,
       carteGrise: num(v.carteGrise, 'Véhicule', 'carte grise') ?? 0,
       reprise: num(v.reprise, 'Véhicule', 'reprise') ?? 0,
-      kmAchat: num(v.kmAchat, 'Véhicule', 'km à l’achat', { max: 5e6 }) ?? 0,
-      batterie: num(v.batterie, 'Véhicule', 'batterie', { max: 500 }),
+      kmAchat: num(v.kmAchat, 'Véhicule', 'km à l’achat') ?? 0,
+      batterie: num(v.batterie, 'Véhicule', 'batterie'),
       reventeEstimee: num(v.reventeEstimee, 'Véhicule', 'revente estimée'),
       revente: null
     };
@@ -129,22 +135,25 @@ const Storage = (() => {
       vehicule.revente = {
         date: date(r.date, 'Vente'),
         prix: num(r.prix, 'Vente', 'prix', { facultatif: false }),
-        km: num(r.km, 'Vente', 'kilométrage', { max: 5e6 })
+        km: num(r.km, 'Vente', 'kilométrage')
       };
     }
 
     const recharges = liste(brut.recharges, 'Recharges').map((x0, i) => {
       const x = objet(x0), ou = repere('Recharge', i, x);
-      let type = x.type;
-      if (!TYPES_RECHARGE.includes(type)) type = probleme(ou, 'type inconnu (' + String(type).slice(0, 20) + ')', 'borne');
+      // Type inconnu (vieux fichier) : avant la v2.2 il était compté à 0 € s'il n'avait pas de coût saisi.
+      // En mode tolérant on le range en « borne » AVEC un coût de 0 €, pour que les totaux ne bougent pas.
+      const typeInconnu = !TYPES_RECHARGE.includes(x.type);
+      const type = typeInconnu ? probleme(ou, 'type inconnu (' + String(x.type).slice(0, 20) + ')', 'borne') : x.type;
       const r = {
         id: id(x.id, 'r'), date: date(x.date, ou), type,
-        kwh: num(x.kwh, ou, 'énergie (kWh)', { facultatif: false, max: 1000 }),
-        cout: num(x.cout, ou, 'coût', { max: 10000 }),
-        km: num(x.km, ou, 'kilométrage', { max: 5e6 }),
+        kwh: num(x.kwh, ou, 'énergie (kWh)', { facultatif: false }),
+        cout: num(x.cout, ou, 'coût'),
+        km: num(x.km, ou, 'kilométrage'),
         note: texte(x.note, 80)
       };
       if (typeof x.arrondi === 'boolean') r.arrondi = x.arrondi;
+      if (typeInconnu) { if (r.cout === null) r.cout = 0; r.arrondi = false; }
       return r;
     });
 
@@ -152,10 +161,10 @@ const Storage = (() => {
       const x = objet(x0), ou = repere('Relevé', i, x);
       return {
         id: id(x.id, 'l'), date: date(x.date, ou),
-        km: num(x.km, ou, 'kilométrage', { facultatif: false, max: 5e6 }),
-        kmSemaine: num(x.kmSemaine, ou, 'km de la semaine', { max: 1e5 }),
+        km: num(x.km, ou, 'kilométrage', { facultatif: false }),
+        kmSemaine: num(x.kmSemaine, ou, 'km de la semaine'),
         batterie: num(x.batterie, ou, 'batterie (%)', { max: 100 }),
-        autonomie: num(x.autonomie, ou, 'autonomie', { max: 5000 })
+        autonomie: num(x.autonomie, ou, 'autonomie')
       };
     });
 
@@ -166,14 +175,14 @@ const Storage = (() => {
         categorie: texte(x.categorie, 40) || 'Autre',
         description: texte(x.description, 80),
         montant: num(x.montant, ou, 'montant', { facultatif: false }),
-        km: num(x.km, ou, 'kilométrage', { max: 5e6 })
+        km: num(x.km, ou, 'kilométrage')
       };
     });
 
     const t = objet(brut.tarifs);
     const tarifDate = (nom, lib) => liste(t[nom], 'Tarifs ' + lib).map((x0, i) => {
       const x = objet(x0), ou = `Tarif ${lib} n°${i + 1}`;
-      const tarif = { id: id(x.id, 't' + nom), depuis: date(x.depuis, ou), prix: num(x.prix, ou, 'prix', { facultatif: false, max: 100 }) };
+      const tarif = { id: id(x.id, 't' + nom), depuis: date(x.depuis, ou), prix: num(x.prix, ou, 'prix', { facultatif: false }) };
       if (x.arrondi === true) tarif.arrondi = true;   // ancien emplacement de l'option (schéma 2) : sert à la migration
       return tarif;
     });
@@ -182,13 +191,13 @@ const Storage = (() => {
       borne: tarifDate('borne', 'borne'),
       gazole: liste(t.gazole, 'Tarifs gazole').map((x0, i) => {
         const x = objet(x0), ou = `Tarif gazole n°${i + 1}`;
-        return { id: id(x.id, 'tg'), mois: mois(x.mois, ou), prix: num(x.prix, ou, 'prix', { facultatif: false, max: 100 }) };
+        return { id: id(x.id, 'tg'), mois: mois(x.mois, ou), prix: num(x.prix, ou, 'prix', { facultatif: false }) };
       })
     };
 
     const g = objet(brut.reglages);
     const reglages = {
-      consoDiesel: num(g.consoDiesel, 'Réglages', 'conso diesel', { max: 50 }) ?? vide.reglages.consoDiesel,
+      consoDiesel: num(g.consoDiesel, 'Réglages', 'conso diesel') ?? vide.reglages.consoDiesel,
       pertesMaison: num(g.pertesMaison, 'Réglages', 'pertes maison', { max: 100 }) ?? vide.reglages.pertesMaison,
       rappelJours: Math.round(num(g.rappelJours, 'Réglages', 'rappel de sauvegarde', { max: 365 }) ?? vide.reglages.rappelJours) || vide.reglages.rappelJours
     };
@@ -263,11 +272,13 @@ const Storage = (() => {
   }
 
   // v2.2 — Remplacement complet (import) : copie de l'ancien contenu, PUIS écriture du nouveau.
-  // Si l'écriture échoue, l'erreur remonte et les données actuelles restent celles d'avant.
+  // La copie précédente est d'abord effacée (une seule copie, pour ne pas doubler la place prise).
+  // Si la copie OU l'écriture échoue, l'erreur remonte et les données actuelles restent celles d'avant.
   function remplacer(nouvelles) {
     const ancien = localStorage.getItem(CLE_DONNEES);
     if (ancien) {
-      try { localStorage.setItem(CLE_AVANT_REMPLACEMENT, ancien); } catch (e) { console.warn('Copie avant import impossible', e); }
+      localStorage.removeItem(CLE_AVANT_REMPLACEMENT);
+      localStorage.setItem(CLE_AVANT_REMPLACEMENT, ancien);   // lève une erreur si le stockage est plein : on s'arrête là
     }
     sauvegarder(nouvelles);
   }
