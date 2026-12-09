@@ -1,15 +1,53 @@
-# Sécurité : ces fichiers ne doivent JAMAIS partir sur GitHub (dépôt public).
-# Données personnelles et sauvegardes
-*.json
-*.csv
-donnees/
-# Photos et captures (seuls l'image neutre assets/accueil-defaut.svg et l'icône de l'appli sont publiés)
-*.jpg
-*.jpeg
-*.png
-# Exception : l'icône de l'appli est un dessin original, sans donnée personnelle
+# SÉCURITÉ : ces fichiers ne doivent JAMAIS partir sur GitHub (dépôt public).
+# Chaque extension est écrite avec [Aa] pour ignorer la casse : git est sensible aux
+# majuscules (« .JSON » ≠ « .json »), et l'iPhone/Mac produit souvent « .HEIC », « .JPG ».
+
+# --- Données personnelles et sauvegardes ---
+*.[Jj][Ss][Oo][Nn]
+*.[Cc][Ss][Vv]
+*.[Tt][Ss][Vv]
+[Dd][Oo][Nn][Nn][Ee][Ee][Ss]/
+*.[Bb][Aa][Kk]
+*.[Bb][Uu][Nn][Dd][Ll][Ee]
+*.[Zz][Ii][Pp]
+
+# --- Tableurs ---
+*.[Xx][Ll][Ss]
+*.[Xx][Ll][Ss][Xx]
+*.[Xx][Ll][Ss][Mm]
+*.[Oo][Dd][Ss]
+*.[Nn][Uu][Mm][Bb][Ee][Rr][Ss]
+
+# --- Photos, captures, vidéos, documents scannés ---
+*.[Jj][Pp][Gg]
+*.[Jj][Pp][Ee][Gg]
+*.[Pp][Nn][Gg]
+*.[Hh][Ee][Ii][Cc]
+*.[Hh][Ee][Ii][Ff]
+*.[Ww][Ee][Bb][Pp]
+*.[Gg][Ii][Ff]
+*.[Tt][Ii][Ff]
+*.[Tt][Ii][Ff][Ff]
+*.[Bb][Mm][Pp]
+*.[Pp][Dd][Ff]
+*.[Mm][Oo][Vv]
+*.[Mm][Pp]4
+# Exception : l'icône de l'appli est un dessin original, sans donnée personnelle.
+# (Une exception doit venir APRÈS les règles qu'elle contredit.)
 !assets/apple-touch-icon.png
-*.heic
-*.webp
-# Fichiers système du Mac
+
+# --- Secrets ---
+.env
+.env.*
+*.[Pp][Ee][Mm]
+*.[Kk][Ee][Yy]
+*.[Pp]12
+*.[Pp][Ff][Xx]
+id_rsa*
+id_ed25519*
+*.[Tt][Oo][Kk][Ee][Nn]
+*[Ss][Ee][Cc][Rr][Ee][Tt]*
+*[Cc][Rr][Ee][Dd][Ee][Nn][Tt][Ii][Aa][Ll]*
+
+# --- Fichiers système du Mac ---
 .DS_Store

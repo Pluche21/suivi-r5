@@ -9,10 +9,13 @@
    7. Navigation et démarrage
    Nouveautés v2.1 : écran Statistiques (section 3, afficherStats), Bilan de revente (afficherRevente),
    petite fenêtre « un seul paramètre » dans Réglages (section 6, PARAMETRES et ouvrirParametre).
+   Nouveautés v2.2 : 3e type de recharge « route » (TYPES_RECHARGE), option « kWh entamé » par recharge borne,
+   sauvegarde par la feuille de partage (sauvegarderFichier), restauration vérifiée, rappel de sauvegarde,
+   total énergie et « où je recharge » dans les Statistiques.
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.1';
+const VERSION_APPLI = '2.2';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -44,6 +47,11 @@ const pluriel = (n, mot) => `${n} ${mot}${n > 1 ? 's' : ''}`;
 // Catégorie de dépense comptée à part de l'entretien (intérêts de l'avance PEE, frais de crédit...).
 const CATEGORIE_FINANCEMENT = 'Financement';
 const estFinancement = (x) => x.categorie === CATEGORIE_FINANCEMENT;
+// v2.2 — Les 3 types de recharge, dans l'ordre d'affichage. 'borne' = la borne du travail (nom gardé pour la compatibilité des fichiers).
+const TYPES_RECHARGE = ['borne', 'maison', 'route'];
+const NOM_TYPE = { borne: 'Borne travail', maison: 'Maison', route: 'Route' };
+// Un type inconnu (vieux fichier) est compté comme « borne », comme avant la v2.2.
+const typeDe = (r) => (TYPES_RECHARGE.includes(r.type) ? r.type : 'borne');
 
 // Crée un élément HTML sans jamais interpréter de texte comme du code (sécurité).
 function el(tag, props = {}, enfants = []) {
@@ -60,29 +68,34 @@ function el(tag, props = {}, enfants = []) {
 /* ---------- 2. Calculs ---------- */
 
 // Tarif en vigueur à une date : le dernier dont "depuis" est passé.
-// Renvoie l'objet complet { depuis, prix, arrondi } (arrondi est facultatif).
+// Renvoie l'objet complet { depuis, prix }.
 function tarifObjetA(liste, date) {
   const tries = liste.filter((t) => t.depuis).sort((a, b) => a.depuis.localeCompare(b.depuis)); // ignore une entrée sans date
-  // Avant le tout premier tarif : on reprend son prix (comme en V1) mais SANS l'arrondi,
-  // pour ne pas appliquer après coup une règle de facturation qui n'existait pas encore.
+  // Avant le tout premier tarif : on reprend son prix (comme en V1).
   let tarif = tries.length ? { prix: tries[0].prix } : { prix: 0 };
   tries.forEach((t) => { if (t.depuis <= date) tarif = t; });
   return tarif;
 }
 const tarifA = (liste, date) => nombre(tarifObjetA(liste, date).prix);
 
-// kWh réellement facturés : certaines bornes (Izivia) facturent chaque kWh ENTAMÉ.
+// kWh réellement facturés : certaines bornes facturent chaque kWh ENTAMÉ.
+// v2.2 (retour n°27) : la règle dépend de la BORNE, elle est donc notée sur chaque recharge (r.arrondi).
 // Le "- 1e-6" évite qu'un 12,0000001 dû aux arrondis informatiques devienne 13.
-function kwhFactures(kwh, tarif) {
-  return tarif.arrondi ? Math.ceil(nombre(kwh) - 1e-6) : nombre(kwh);
+function kwhFactures(kwh, arrondi) {
+  return arrondi ? Math.ceil(nombre(kwh) - 1e-6) : nombre(kwh);
 }
 
+const coutSaisi = (r) => r.cout !== null && r.cout !== undefined && r.cout !== '';
+
 // Coût d'une recharge : le montant saisi s'il existe, sinon kWh facturés × tarif.
+// Route : pas de tarif (chaque exploitant a ses prix), le coût est toujours saisi ; sans coût, elle compte 0 €.
 function coutRecharge(r, d = donnees) {
-  if (r.cout !== null && r.cout !== undefined && r.cout !== '') return nombre(r.cout);
-  const tarif = tarifObjetA(d.tarifs[r.type] || [], r.date);
-  const pertes = r.type === 'maison' ? 1 + nombre(d.reglages.pertesMaison) / 100 : 1;
-  return kwhFactures(r.kwh, tarif) * nombre(tarif.prix) * pertes;
+  if (coutSaisi(r)) return nombre(r.cout);
+  const type = typeDe(r);
+  if (type === 'route') return 0;
+  const tarif = tarifObjetA(d.tarifs[type] || [], r.date);
+  const pertes = type === 'maison' ? 1 + nombre(d.reglages.pertesMaison) / 100 : 1;
+  return kwhFactures(r.kwh, type === 'borne' && r.arrondi) * nombre(tarif.prix) * pertes;
 }
 
 function prixAcquisition(v) {
@@ -127,8 +140,8 @@ function prixGazole(mois, d = donnees) {
 // Toutes les grandeurs du tableau de bord, calculées en un seul endroit.
 function calculer(d = donnees) {
   const v = d.vehicule;
-  const energieDe = (type) => d.recharges.filter((r) => r.type === type).reduce((s, r) => s + coutRecharge(r, d), 0);
-  const energieBorne = energieDe('borne'), energieMaison = energieDe('maison');
+  const energieDe = (type) => d.recharges.filter((r) => typeDe(r) === type).reduce((s, r) => s + coutRecharge(r, d), 0);
+  const energieBorne = energieDe('borne'), energieMaison = energieDe('maison'), energieRoute = energieDe('route');
   const energie = d.recharges.reduce((s, r) => s + coutRecharge(r, d), 0);
   const kwh = d.recharges.reduce((s, r) => s + nombre(r.kwh), 0);
   const entretien = d.depenses.filter((x) => !estFinancement(x)).reduce((s, x) => s + nombre(x.montant), 0);
@@ -147,7 +160,7 @@ function calculer(d = donnees) {
   // Ce que la voiture a coûté AVANT de déduire la revente (sert au Bilan de revente).
   const coutHorsRevente = acquisition + energie + entretien + financement;
   return {
-    energie, energieBorne, energieMaison, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
+    energie, energieBorne, energieMaison, energieRoute, kwh, entretien, financement, kmActuel, kmParcourus, diesel, acquisition, revente,
     coutHorsRevente,
     economie: diesel - energie,
     coutTotal: coutHorsRevente - revente,
@@ -158,12 +171,12 @@ function calculer(d = donnees) {
 
 // v2.1 — Chiffres mois par mois pour l'écran Statistiques.
 // Pour chaque mois : km estimés (même répartition que le calcul diesel), coût diesel estimé,
-// coût et kWh des recharges borne / maison. Renvoie un tableau trié du plus ancien au plus récent.
+// coût et kWh des recharges borne / maison / route. Renvoie un tableau trié du plus ancien au plus récent.
 function statsParMois(d = donnees) {
   const parMois = kmParMois(d);
   const conso = nombre(d.reglages.consoDiesel);
   const mois = {};
-  const ligneDe = (m) => (mois[m] = mois[m] || { mois: m, km: 0, diesel: 0, borne: 0, maison: 0, kwhBorne: 0, kwhMaison: 0 });
+  const ligneDe = (m) => (mois[m] = mois[m] || { mois: m, km: 0, diesel: 0, borne: 0, maison: 0, route: 0, kwh: { borne: 0, maison: 0, route: 0 } });
   Object.entries(parMois).forEach(([m, km]) => {
     const l = ligneDe(m);
     l.km = km;
@@ -173,12 +186,12 @@ function statsParMois(d = donnees) {
     const m = String(r.date || '').slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(m)) return;            // date absente : ignorée dans les graphiques (comptée dans les totaux)
     const l = ligneDe(m);
-    const type = r.type === 'maison' ? 'maison' : 'borne';
+    const type = typeDe(r);
     l[type] += coutRecharge(r, d);
-    l[type === 'maison' ? 'kwhMaison' : 'kwhBorne'] += nombre(r.kwh);
+    l.kwh[type] += nombre(r.kwh);
   });
   return Object.values(mois)
-    .map((l) => ({ ...l, electrique: l.borne + l.maison, gain: l.diesel - l.borne - l.maison }))
+    .map((l) => ({ ...l, electrique: l.borne + l.maison + l.route, gain: l.diesel - l.borne - l.maison - l.route }))
     .sort((a, b) => a.mois.localeCompare(b.mois));
 }
 
@@ -200,15 +213,27 @@ function afficherAccueil() {
   $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
-  // Bandeau : dernière recharge + rappel de sauvegarde
-  const derniere = [...donnees.recharges].sort((a, b) => b.date.localeCompare(a.date))[0];
-  const morceaux = [];
-  if (derniere) morceaux.push(`Dernière recharge : ${derniere.type}, ${dateLisible(derniere.date)} · ${euroOuTiret(coutRecharge(derniere))}`);
-  const joursExport = donnees.dernierExport ? (Date.now() - new Date(donnees.dernierExport)) / 864e5 : Infinity;
-  if (aDesDonnees && joursExport > 30) morceaux.push('Pense à exporter ta sauvegarde (Réglages).');
-  $('#bandeau-info').textContent = morceaux.join(' · ');
+  // Bandeau discret : dernière recharge
+  const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
+  $('#bandeau-info').textContent = derniere
+    ? `Dernière recharge : ${NOM_TYPE[typeDe(derniere)].toLowerCase()}, ${dateLisible(derniere.date)} · ${euroOuTiret(coutRecharge(derniere))}`
+    : '';
+
+  // v2.2 (retour n°22) — Bandeau visible : la dernière sauvegarde date de plus de N jours (7 par défaut).
+  const jours = joursDepuisSauvegarde();
+  const delai = nombre(donnees.reglages.rappelJours) || 7;
+  $('#bandeau-sauvegarde').hidden = !(aDesDonnees && jours >= delai);
+  $('#bandeau-sauvegarde-texte').textContent = jours === Infinity
+    ? 'Aucune sauvegarde faite depuis cet appareil.'
+    : `Dernière sauvegarde il y a ${pluriel(Math.floor(jours), 'jour')}.`;
 
   afficherPhoto();
+}
+
+// Nombre de jours depuis la dernière sauvegarde faite sur CET appareil (Infinity si jamais).
+function joursDepuisSauvegarde() {
+  const t = new Date(Storage.dernierExport() || '').getTime();
+  return Number.isNaN(t) ? Infinity : Math.max(0, (Date.now() - t) / 864e5);
 }
 
 // Photo + cadrage : appliqués au bandeau de l'accueil ET à l'aperçu des Réglages.
@@ -316,8 +341,10 @@ function resumeDepenses(mois, items) {
 }
 
 function ligneRecharge(x) {
-  const titre = x.type === 'borne' ? 'Borne' : 'Maison';
-  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
+  const titre = NOM_TYPE[typeDe(x)];
+  // Route : on affiche aussi le prix payé au kWh, pour comparer les exploitants (retour n°28).
+  const prixKwh = typeDe(x) === 'route' && coutSaisi(x) && nombre(x.kwh) > 0 ? fmtPrix.format(nombre(x.cout) / nombre(x.kwh)) + ' €/kWh' : '';
+  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
     .filter(Boolean).join(' · ');
   return ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
     () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`));
@@ -340,6 +367,8 @@ function afficherHistorique() {
   const ul = $('#liste-historique');
   ul.replaceChildren();
   document.querySelectorAll('#ecran-recharges .filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
+  // Retour n°21 : le bouton de l'en-tête suit le filtre actif.
+  $('#btn-ajout-historique').textContent = filtreHistorique === 'recharges' ? '+ Recharge' : '+ Relevé';
   const elements = [...donnees[filtreHistorique]].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
   if (filtreHistorique === 'recharges') afficherParMois(ul, 'recharges', elements, resumeRecharges, ligneRecharge);
@@ -368,7 +397,8 @@ function afficherDetail() {
   if (nombre(v.aides)) calculAchat.push(`aides −${euroOuTiret(nombre(v.aides))}`);
   if (nombre(v.carteGrise)) calculAchat.push(`carte grise +${euroOuTiret(nombre(v.carteGrise))}`);
   poste('Achat', euroOuTiret(c.acquisition), calculAchat.join(' · '));
-  poste('Énergie', euroOuTiret(c.energie), `borne ${euroOuTiret(c.energieBorne)} · maison ${euroOuTiret(c.energieMaison)}`);
+  poste('Énergie', euroOuTiret(c.energie), `travail ${euroOuTiret(c.energieBorne)} · maison ${euroOuTiret(c.energieMaison)}` +
+    (donnees.recharges.some((r) => typeDe(r) === 'route') ? ` · route ${euroOuTiret(c.energieRoute)}` : ''));
   poste('Entretien', euroOuTiret(c.entretien));
   poste('Financement', euroOuTiret(c.financement));
   poste('Revente', v.revente ? '−' + euroOuTiret(c.revente) : 'non saisie', '', v.revente ? '' : 'poste-vide');
@@ -443,27 +473,37 @@ function afficherStats() {
     ];
   }) : [el('p', { class: 'vide' }, 'Pas encore assez de kilomètres ni de recharges.')]));
 
-  // 2. Indicateurs
-  $('#stats-cout100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
+  // 2. Total de l'énergie depuis l'achat (retour n°19)
+  $('#stats-energie-total').textContent = donnees.recharges.length ? euroOuTiret(c.energie) : '—';
+  $('#stats-energie-total-detail').textContent = donnees.recharges.length
+    ? [`${fmtNombre.format(c.kwh)} kWh en ${pluriel(donnees.recharges.length, 'recharge')}`,
+      c.kmParcourus ? `${euroOuTiret(c.cout100)} aux 100 km` : '',
+      v.dateAchat ? `depuis le ${dateLisible(v.dateAchat)}` : ''].filter(Boolean).join(' · ')
+    : 'Aucune recharge pour le moment.';
+
+  // 3. Indicateurs
+  const surcout = surcoutMaison(mois);
+  $('#stats-surcout').textContent = surcout ? euroOuTiret(surcout.moyenne) : '—';
+  $('#stats-surcout-detail').textContent = surcout ? surcout.texte : 'par mois, sur la facture d’électricité';
   $('#stats-conso').textContent = c.kmParcourus && c.kwh ? fmtNombre.format(c.conso100) : '—';
   const semaines = donnees.releves.filter((r) => nombre(r.kmSemaine) > 0 && r.date).sort((a, b) => a.date.localeCompare(b.date));
   const moyenne = semaines.length ? semaines.reduce((s, r) => s + nombre(r.kmSemaine), 0) / semaines.length : 0;
   $('#stats-km-semaine').textContent = moyenne ? fmtNombre.format(Math.round(moyenne)) : '—';
   $('#stats-km-semaine-detail').textContent = semaines.length ? `moyenne de ${pluriel(semaines.length, 'relevé')}` : 'aucun relevé avec les km de la semaine';
-  const kwhDe = (type) => donnees.recharges.filter((r) => (r.type === 'maison') === (type === 'maison')).reduce((s, r) => s + nombre(r.kwh), 0);
-  const kwhBorne = kwhDe('borne'), kwhMaison = kwhDe('maison');
+  const lieux = statsParLieu();
   const prixMoyen = (cout, kwh) => (kwh > 0 ? fmtPrix.format(cout / kwh) + ' €' : '—');
   $('#stats-prix-kwh').textContent = c.kwh ? prixMoyen(c.energie, c.kwh) : '—';
-  $('#stats-prix-kwh-detail').textContent = c.kwh ? `borne ${prixMoyen(c.energieBorne, kwhBorne)} · maison ${prixMoyen(c.energieMaison, kwhMaison)}` : '';
+  $('#stats-prix-kwh-detail').textContent = c.kwh
+    ? lieux.filter((l) => l.nb).map((l) => `${NOM_TYPE[l.type].toLowerCase()} ${prixMoyen(l.cout, l.kwh)}`).join(' · ') : '';
 
-  // 3. Énergie par mois (borne + maison empilées)
+  // 4. Énergie par mois (travail + maison + route empilées)
   barresVerticales($('#stats-energie'), recents.filter((m) => m.electrique > 0).map((m) => ({
     etiquette: moisCourt(m.mois), texte: euroOuTiret(m.electrique, fmtEuro),
-    aide: `${moisLisible(m.mois)} : borne ${euroOuTiret(m.borne)}, maison ${euroOuTiret(m.maison)}`,
-    segments: [{ valeur: m.borne, classe: 'trait-borne' }, { valeur: m.maison, classe: 'trait-maison' }]
+    aide: `${moisLisible(m.mois)} : travail ${euroOuTiret(m.borne)}, maison ${euroOuTiret(m.maison)}` + (m.route ? `, route ${euroOuTiret(m.route)}` : ''),
+    segments: TYPES_RECHARGE.map((t) => ({ valeur: m[t], classe: 'trait-' + t }))
   })), 'Aucune recharge pour le moment.');
 
-  // 4. Km par semaine (relevés du lundi)
+  // 5. Km par semaine (relevés du lundi)
   barresVerticales($('#stats-km'), semaines.slice(-NB_SEMAINES_GRAPHE).map((r) => {
     const d = new Date(r.date + 'T12:00:00');
     return {
@@ -474,18 +514,60 @@ function afficherStats() {
     };
   }), 'Aucun relevé avec les km de la semaine.');
 
-  // 5. Répartition borne / maison en kWh
-  const totalKwh = kwhBorne + kwhMaison;
-  const pct = (x) => Math.round(x / totalKwh * 100);
-  $('#stats-repartition').replaceChildren(...(totalKwh > 0 ? [
-    el('i', { class: 'trait-borne', style: `flex:${kwhBorne} 1 0` }),
-    el('i', { class: 'trait-maison', style: `flex:${kwhMaison} 1 0` })
-  ] : []));
+  // 6. Où je recharge (retours n°20 et 28) : barre de répartition en kWh + tableau kWh / € / €/kWh / part
+  const totalKwh = lieux.reduce((s, l) => s + l.kwh, 0);
+  const presents = lieux.filter((l) => l.nb);
+  const pct = (x) => (totalKwh > 0 ? Math.round(x / totalKwh * 100) + ' %' : '—');
   $('#stats-repartition').hidden = !(totalKwh > 0);
-  $('#stats-repartition-legende').replaceChildren(...(totalKwh > 0 ? [
-    el('span', {}, [el('i', { class: 'pastille pastille-borne' }), `Borne ${fmtNombre.format(kwhBorne)} kWh · ${pct(kwhBorne)} %`]),
-    el('span', {}, [el('i', { class: 'pastille pastille-maison' }), `Maison ${fmtNombre.format(kwhMaison)} kWh · ${100 - pct(kwhBorne)} %`])
-  ] : [el('span', {}, 'Aucune recharge pour le moment.')]));
+  $('#stats-repartition').replaceChildren(...presents.map((l) => el('i', { class: 'trait-' + l.type, style: `flex:${l.kwh} 1 0` })));
+  const tbody = $('#stats-lieux tbody');
+  tbody.replaceChildren(...presents.map((l) => el('tr', {}, [
+    el('td', {}, [el('i', { class: 'pastille pastille-' + l.type }), NOM_TYPE[l.type]]),
+    el('td', {}, fmtNombre.format(l.kwh)), el('td', {}, euroOuTiret(l.cout)), el('td', {}, prixMoyen(l.cout, l.kwh)), el('td', {}, pct(l.kwh))
+  ])));
+  $('#stats-lieux').querySelector('tfoot')?.remove();
+  if (presents.length > 1) {
+    $('#stats-lieux').append(el('tfoot', {}, el('tr', {}, [el('td', {}, 'Total'), el('td', {}, fmtNombre.format(totalKwh)),
+      el('td', {}, euroOuTiret(c.energie)), el('td', {}, prixMoyen(c.energie, totalKwh)), el('td', {}, '100 %')])));
+  }
+  $('#stats-lieux').hidden = !presents.length;
+  const gratuites = donnees.recharges.filter((r) => typeDe(r) === 'borne' && coutSaisi(r) && nombre(r.cout) === 0).length;
+  $('#stats-lieux-note').textContent = !presents.length ? 'Aucune recharge pour le moment.'
+    : ['Maison : pertes de recharge incluses dans le coût.', gratuites ? `Travail : dont ${pluriel(gratuites, 'recharge')} non facturée${gratuites > 1 ? 's' : ''} (0 €).` : '']
+      .filter(Boolean).join(' ');
+}
+
+// v2.2 — Totaux par lieu de recharge : [{ type, nb, kwh, cout }] dans l'ordre de TYPES_RECHARGE.
+function statsParLieu(d = donnees) {
+  return TYPES_RECHARGE.map((type) => {
+    const liste = d.recharges.filter((r) => typeDe(r) === type);
+    return { type, nb: liste.length, kwh: liste.reduce((s, r) => s + nombre(r.kwh), 0), cout: liste.reduce((s, r) => s + coutRecharge(r, d), 0) };
+  });
+}
+
+// '2026-11' -> '2026-12' (mois suivant)
+const moisSuivant = (m) => { const [a, n] = m.split('-').map(Number); return n === 12 ? `${a + 1}-01` : `${a}-${String(n + 1).padStart(2, '0')}`; };
+
+// v2.2 (retour n°20) — Surcoût moyen de la recharge maison sur la facture d'électricité, par mois.
+// On ne compte que les mois COMPLETS de détention : du mois qui suit l'achat (ou le mois d'achat s'il a eu lieu le 1er)
+// jusqu'au mois dernier. Tant qu'aucun mois n'est complet, on montre le mois en cours.
+// mois = résultat de statsParMois(). Renvoie null s'il n'y a rien à dire.
+function surcoutMaison(mois, d = donnees) {
+  const maisonDe = Object.fromEntries(mois.map((m) => [m.mois, m.maison]));
+  const courant = aujourdhui().slice(0, 7);
+  const achat = /^\d{4}-\d{2}-\d{2}$/.test(d.vehicule.dateAchat || '') ? d.vehicule.dateAchat : '';
+  const premierAvecRecharge = mois.find((m) => m.electrique > 0);
+  let debut = achat ? (achat.slice(8) === '01' ? achat.slice(0, 7) : moisSuivant(achat.slice(0, 7))) : (premierAvecRecharge || {}).mois;
+  if (!debut) return null;
+  const liste = [];
+  for (let m = debut; m < courant && liste.length < 1200; m = moisSuivant(m)) liste.push(m);
+  if (!liste.length) {
+    const enCours = maisonDe[courant] || 0;
+    return enCours ? { moyenne: enCours, texte: 'ce mois-ci (mois en cours), pertes incluses' } : null;
+  }
+  const total = liste.reduce((s, m) => s + (maisonDe[m] || 0), 0);
+  const periode = liste.length === 1 ? moisLisible(liste[0]).toLowerCase() : `${liste.length} mois complets`;
+  return { moyenne: total / liste.length, texte: `par mois en moyenne (${periode}), pertes incluses` };
 }
 
 /* ---------- v2.1 — Bilan de revente ----------
@@ -582,9 +664,8 @@ let ongletTarif = 'maison';
 
 function texteTarif(t, type = 'borne') {
   if (!t || !(t.depuis || t.mois)) return 'Aucun tarif enregistré.';
-  if (type === 'gazole') return `${fmtPrix.format(nombre(t.prix))} €/L en ${moisLisible(t.mois)}`;
-  return `${fmtPrix.format(nombre(t.prix))} €/kWh TTC depuis le ${dateLisible(t.depuis)}` +
-    (t.arrondi ? ' · chaque kWh entamé est facturé' : '');
+  if (type === 'gazole') return `${fmtPrix.format(nombre(t.prix))} €/L à partir de ${moisLisible(t.mois).toLowerCase()}`;
+  return `${fmtPrix.format(nombre(t.prix))} €/kWh TTC depuis le ${dateLisible(t.depuis)}`;
 }
 
 // Un tarif est identifié par sa date de début (maison, borne) ou son mois (gazole).
@@ -595,11 +676,12 @@ function afficherTarifs() {
   const liste = [...donnees.tarifs[ongletTarif]].sort((a, b) => cleTarif(b).localeCompare(cleTarif(a)));
   $('#info-tarif').textContent = ongletTarif === 'gazole'
     ? 'Prix moyen du litre de gazole, mois par mois : sert à calculer ce qu’aurait coûté le diesel.'
-    : ongletTarif === 'borne' ? 'Prix du kWh sur la borne du travail.' : 'Prix du kWh de ton contrat d’électricité à la maison.';
+    : ongletTarif === 'borne' ? 'Prix du kWh sur la borne du travail. L’option « kWh entamé » se choisit à chaque recharge.'
+      : 'Prix du kWh de ton contrat d’électricité à la maison.';
   $('#liste-tarifs').replaceChildren(...(liste.length ? liste.map((t) => {
     const unite = ongletTarif === 'gazole' ? '€/L' : '€/kWh';
     const titre = ongletTarif === 'gazole' ? moisLisible(t.mois) : dateLisible(t.depuis);
-    const sous = ongletTarif === 'gazole' ? 'prix moyen du mois' : 'à partir de cette date' + (t.arrondi ? ' · kWh entamé' : '');
+    const sous = ongletTarif === 'gazole' ? 'à partir de ce mois' : 'à partir de cette date';
     return ligne('€', titre, sous, `${fmtPrix.format(nombre(t.prix))} ${unite}`,
       () => ouvrirTarif(t), () => supprimerTarif(t));
   }) : [el('li', { class: 'vide' }, 'Aucun tarif. Ajoute le premier.')]));
@@ -613,9 +695,12 @@ function ouvrirTarif(t = null) {
   form.dataset.idModif = t ? t.id : '';
   $('#tarif-titre').textContent = (t ? 'Modifier le tarif ' : 'Nouveau tarif ') + NOM_TARIF[ongletTarif];
   $('#tarif-unite').textContent = gazole ? 'Prix moyen (€/L)' : 'Prix TTC (€/kWh)';
+  // Retour n°26 : gazole = UN seul champ (le mois) ; maison et borne = une date. La règle CSS [hidden] cache bien l'autre.
   $('#champ-depuis').hidden = gazole;
   $('#champ-mois').hidden = !gazole;
-  $('#champ-arrondi').hidden = ongletTarif !== 'borne';
+  $('#tarif-aide').textContent = gazole
+    ? 'Valable du 1er du mois choisi jusqu’au prochain prix saisi.'
+    : 'Valable à partir de cette date jusqu’au prochain tarif saisi.';
   // Les champs cachés ne doivent pas bloquer l'envoi du formulaire.
   form.elements.depuis.required = !gazole;
   form.elements.mois.required = gazole;
@@ -623,12 +708,9 @@ function ouvrirTarif(t = null) {
     form.elements.depuis.value = t.depuis || '';
     form.elements.mois.value = t.mois || '';
     form.elements.prix.value = t.prix;
-    form.elements.arrondi.checked = !!t.arrondi;
   } else {
     form.elements.depuis.value = aujourdhui();
     form.elements.mois.value = aujourdhui().slice(0, 7);
-    // Un nouveau tarif borne reprend l'option de l'actuel (ex. kWh entamé) : c'est presque toujours la même règle.
-    if (ongletTarif === 'borne') form.elements.arrondi.checked = !!tarifObjetA(donnees.tarifs.borne, aujourdhui()).arrondi;
   }
   dlg.showModal();
 }
@@ -641,7 +723,6 @@ async function enregistrerTarif(e) {
   const idModif = form.dataset.idModif;
   const tarif = { id: idModif || Storage.nouvelId(), prix: nombre(f.prix.value) };
   if (type === 'gazole') tarif.mois = f.mois.value; else tarif.depuis = f.depuis.value;
-  if (type === 'borne' && f.arrondi.checked) tarif.arrondi = true;
   if (!cleTarif(tarif)) { informer('Date manquante', 'Renseigne la date (ou le mois) du tarif.'); return; }
   // Deux tarifs à la même date ne peuvent pas coexister : on refuse plutôt que d'écraser en silence.
   if (donnees.tarifs[type].some((x) => x.id !== tarif.id && cleTarif(x) === cleTarif(tarif))) {
@@ -693,9 +774,12 @@ const remplirResume = (sel, lignes) =>
   $(sel).replaceChildren(...lignes.flatMap(([k, val]) => [el('dt', {}, k), el('dd', {}, val)]));
 
 function afficherReglages() {
-  $('#info-export').textContent = donnees.dernierExport
-    ? 'Dernier export : ' + dateLisible(donnees.dernierExport.slice(0, 10))
-    : 'Aucun export pour le moment.';
+  const jours = joursDepuisSauvegarde();
+  $('#info-export').textContent = jours === Infinity
+    ? 'Aucune sauvegarde faite depuis cet appareil.'
+    : `Dernière sauvegarde depuis cet appareil : ${dateLisible(Storage.dernierExport().slice(0, 10))}` +
+      (jours >= 1 ? ` (il y a ${pluriel(Math.floor(jours), 'jour')}).` : ' (aujourd’hui).');
+  remplirParametres('#resume-sauvegarde', ['rappelJours']);
   const v = donnees.vehicule;
   const c = calculer();
   // Retour n°18 : chaque paramètre est une ligne touchable ; les lignes « calculées » ne le sont pas.
@@ -781,21 +865,42 @@ function ouvrir(id, element = null) {
       if (!champ || val === null || val === undefined) return;
       // Catégorie importée absente de la liste : on l'ajoute, sinon la liste serait vide et l'effacerait.
       if (champ.tagName === 'SELECT' && ![...champ.options].some((o) => o.value === String(val))) champ.add(new Option(val));
-      champ.value = val;  // les boutons radio "type" marchent aussi
+      if (champ.type === 'checkbox') champ.checked = !!val;   // case à cocher : on coche, on ne change pas sa « valeur »
+      else champ.value = val;  // les boutons radio "type" marchent aussi
     });
   }
-  if (id === 'dialog-recharge') majApercuCout();
+  if (id === 'dialog-recharge') {
+    // Nouvelle recharge : la case « kWh entamé » reprend le choix de la dernière recharge borne (souvent la même borne).
+    if (!element) form.elements.arrondi.checked = !!(donnees.recharges.filter((r) => typeDe(r) === 'borne').sort(parDateDecroissante)[0] || {}).arrondi;
+    majFormRecharge();
+  }
   dlg.showModal();
 }
 
+// v2.2 — Le formulaire de recharge s'adapte au type choisi :
+// travail = case « kWh entamé » ; route = coût OBLIGATOIRE (aucun tarif connu) ; maison = calcul avec pertes.
+function majFormRecharge() {
+  const f = $('#form-recharge').elements;
+  const type = f.type.value || 'borne';
+  $('#champ-arrondi-recharge').hidden = type !== 'borne';
+  f.cout.required = type === 'route';
+  f.cout.placeholder = type === 'route' ? 'montant payé (obligatoire)' : 'calculé automatiquement';
+  majApercuCout();
+}
+
 function majApercuCout() {
-  const f = $('#form-recharge');
-  const r = { type: f.elements.type.value, date: f.elements.date.value || aujourdhui(), kwh: f.elements.kwh.value, cout: f.elements.cout.value || null };
-  if (!f.elements.kwh.value) { $('#apercu-cout').textContent = ''; return; }
+  const f = $('#form-recharge').elements;
+  const r = { type: f.type.value, date: f.date.value || aujourdhui(), kwh: f.kwh.value, cout: f.cout.value || null, arrondi: f.arrondi.checked };
+  if (!f.kwh.value) { $('#apercu-cout').textContent = ''; return; }
+  if (r.type === 'route') {
+    $('#apercu-cout').textContent = r.cout !== null && nombre(r.kwh) > 0
+      ? `Prix payé : ${fmtPrix.format(nombre(r.cout) / nombre(r.kwh))} €/kWh` : 'Saisis le montant payé : il n’y a pas de tarif pour la route.';
+    return;
+  }
   let texte = 'Coût retenu : ' + fmtEuro2.format(coutRecharge(r));
   const tarif = tarifObjetA(donnees.tarifs[r.type] || [], r.date);
-  if (r.cout === null && tarif.arrondi) {
-    texte += ` (${kwhFactures(r.kwh, tarif)} kWh entamés × ${fmtPrix.format(nombre(tarif.prix))} €)`;
+  if (r.cout === null && r.type === 'borne' && r.arrondi) {
+    texte += ` (${kwhFactures(r.kwh, true)} kWh entamés × ${fmtPrix.format(nombre(tarif.prix))} €)`;
   }
   $('#apercu-cout').textContent = texte;
 }
@@ -827,11 +932,13 @@ async function enregistrerFormulaire(e, construire) {
 function brancherFormulaires() {
   document.querySelectorAll('[data-ouvrir]').forEach((b) => b.addEventListener('click', () => ouvrir(b.dataset.ouvrir)));
   document.querySelectorAll('[data-fermer]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
-  $('#form-recharge').addEventListener('input', majApercuCout);
+  $('#form-recharge').addEventListener('input', majFormRecharge);
 
+  // arrondi : enregistré pour une recharge borne seulement (undefined = champ absent du fichier).
   $('#form-recharge').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
     date: f.date.value, type: f.type.value, kwh: nombre(f.kwh.value),
-    cout: f.cout.value === '' ? null : nombre(f.cout.value), km: f.km.value ? nombre(f.km.value) : null
+    cout: f.cout.value === '' ? null : nombre(f.cout.value), km: f.km.value ? nombre(f.km.value) : null,
+    note: f.note.value.trim(), arrondi: f.type.value === 'borne' ? f.arrondi.checked : undefined
   })));
 
   $('#form-releve').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
@@ -850,6 +957,8 @@ function brancherFormulaires() {
     filtreHistorique = b.dataset.filtre;
     afficherHistorique();
   }));
+  // Retour n°21 : le bouton de l'en-tête ouvre le formulaire qui correspond au filtre actif.
+  $('#btn-ajout-historique').addEventListener('click', () => ouvrir(filtreHistorique === 'recharges' ? 'dialog-recharge' : 'dialog-releve'));
 }
 
 /* ---------- 6. Réglages : véhicule, tarifs, calcul, export, import, photo ---------- */
@@ -865,36 +974,38 @@ function brancherReglages() {
   // Vente réelle : saisie, modification.
   $('#form-vente').addEventListener('submit', enregistrerVente);
 
-  $('#btn-exporter').addEventListener('click', () => {
-    donnees.dernierExport = new Date().toISOString();
-    Storage.sauvegarder(donnees);
-    const blob = new Blob([Storage.exporterTexte(donnees)], { type: 'application/json' });
-    const a = el('a', { href: URL.createObjectURL(blob), download: `suivi-r5-${aujourdhui()}.json` });
-    document.body.append(a); a.click(); a.remove();
-    toutAfficher();
-    notifier('C’est fait : sauvegarde exportée');
-  });
+  // Sauvegarde : boutons « Sauvegarder » de Réglages et du bandeau de l'Accueil (retour n°25).
+  document.querySelectorAll('[data-action="sauvegarder"]').forEach((b) => b.addEventListener('click', sauvegarderFichier));
 
+  // Restauration : lecture, vérification stricte, encadré « fichier contre appareil », puis remplacement.
   $('#input-import').addEventListener('change', async (e) => {
     const fichier = e.target.files[0];
+    e.target.value = '';             // permet de choisir à nouveau le même fichier
     if (!fichier) return;
+    let nouvelles;
     try {
-      const nouvelles = Storage.importerTexte(await fichier.text());
-      const ok = await demanderConfirmation({
-        titre: 'Remplacer les données ?',
-        message: `Importer ${nouvelles.recharges.length} recharges et ${nouvelles.releves.length} relevés. Les données actuelles de cet appareil seront remplacées.`,
-        bouton: 'Importer', danger: true
-      });
-      if (!ok) return;
-      donnees = nouvelles;
-      enregistrerEtAfficher();
-      location.hash = '#accueil';
-      notifier('C’est fait : données importées');
+      nouvelles = Storage.importerTexte(await fichier.text());
     } catch (err) {
-      informer('Import impossible', err.message);
-    } finally {
-      e.target.value = '';
+      informer('Fichier refusé', err.message + '\nTes données actuelles n’ont pas été modifiées.');
+      return;
     }
+    const ok = await demanderConfirmation({
+      titre: 'Remplacer les données ?',
+      message: `Fichier « ${fichier.name.slice(0, 60)} » :\n${resumeDonnees(nouvelles)}\n\nSur cet appareil actuellement :\n${resumeDonnees(donnees)}\n\n` +
+        'Les données de cet appareil seront remplacées par celles du fichier. Une copie de secours des données actuelles est gardée dans le navigateur.',
+      bouton: 'Remplacer', danger: true
+    });
+    if (!ok) return;
+    try {
+      Storage.remplacer(nouvelles);  // on enregistre D'ABORD : si ça échoue, rien n'a changé
+    } catch (err) {
+      informer('Restauration impossible', 'Le navigateur a refusé l’enregistrement (stockage plein ?). Tes données actuelles n’ont pas été modifiées.');
+      return;
+    }
+    donnees = nouvelles;
+    toutAfficher();
+    location.hash = '#accueil';
+    notifier('C’est fait : sauvegarde restaurée');
   });
 
   // Photo : réduite à 1600 px de large pour ne pas saturer le stockage du navigateur.
@@ -946,6 +1057,50 @@ function brancherReglages() {
   });
 }
 
+/* ---------- v2.2 — Sauvegarde par la feuille de partage (retour n°25) ----------
+   iPhone / iPad : navigator.share ouvre la feuille de partage d'iOS, qui propose « Enregistrer dans Fichiers » (iCloud Drive).
+   Mac (souris) ou navigateur sans partage de fichiers : téléchargement classique dans le dossier Téléchargements.
+   Règle Safari : AUCUN « await » avant navigator.share, sinon Safari ne voit plus le lien avec le tap et refuse. */
+function sauvegarderFichier() {
+  const nom = `suivi-r5-${aujourdhui()}.json`;   // daté : on garde les 3 ou 4 derniers dans iCloud Drive
+  const texte = Storage.exporterTexte(donnees);
+  const tactile = matchMedia('(pointer: coarse)').matches;
+  let fichier = null;
+  try { fichier = new File([texte], nom, { type: 'application/json' }); } catch (e) { /* très vieux navigateur */ }
+  if (tactile && fichier && navigator.canShare && navigator.canShare({ files: [fichier] })) {
+    navigator.share({ files: [fichier] })
+      .then(() => sauvegardeFaite('C’est fait : sauvegarde enregistrée'))
+      .catch((err) => {
+        // AbortError = feuille fermée sans rien choisir : pas une erreur, et pas une sauvegarde non plus.
+        if (err && err.name === 'AbortError') notifier('Sauvegarde annulée');
+        else telechargerFichier(texte, nom);
+      });
+    return;
+  }
+  telechargerFichier(texte, nom);
+}
+
+function telechargerFichier(texte, nom) {
+  const url = URL.createObjectURL(new Blob([texte], { type: 'application/json' }));
+  const a = el('a', { href: url, download: nom });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);   // laisse au navigateur le temps de lire le fichier
+  sauvegardeFaite('C’est fait : fichier téléchargé');
+}
+
+function sauvegardeFaite(message) {
+  Storage.noterExport();
+  toutAfficher();
+  notifier(message);
+}
+
+// « 31 recharges, 9 relevés, 3 dépenses · dernière saisie le 9 déc. 2026 » : sert à comparer avant de restaurer.
+function resumeDonnees(d) {
+  const dates = [...d.recharges, ...d.releves, ...d.depenses].map((x) => x.date).filter(Boolean).sort();
+  return [pluriel(d.recharges.length, 'recharge'), pluriel(d.releves.length, 'relevé'), pluriel(d.depenses.length, 'dépense')].join(', ') +
+    (dates.length ? ` · dernière saisie le ${dateLisible(dates[dates.length - 1])}` : '');
+}
+
 /* ---------- v2.1 — Un paramètre à la fois (retour n°18) ----------
    PARAMETRES décrit chaque réglage modifiable : où il est rangé (vehicule ou reglages),
    son libellé, le type de champ, son unité et comment l'afficher.
@@ -966,8 +1121,12 @@ const PARAMETRES = {
                   aide: 'Simulation seulement : n’entre pas dans le coût total. Laisse vide pour l’effacer.', afficher: euroParam },
   consoDiesel:  { objet: 'reglages', libelle: 'Diesel de référence', unite: 'L/100 km', obligatoire: true,
                   aide: 'Consommation de la voiture diesel qui sert de comparaison.', afficher: (x) => fmtNombre.format(nombre(x)) + ' L/100 km' },
-  pertesMaison: { objet: 'reglages', libelle: 'Pertes recharge maison', unite: '%', obligatoire: true,
-                  aide: 'Pourcentage ajouté aux kWh rechargés à la maison.', afficher: (x) => fmtNombre.format(nombre(x)) + ' %' }
+  pertesMaison: { objet: 'reglages', libelle: 'Pertes recharge maison', unite: '%', obligatoire: true, max: 100,
+                  aide: 'Pourcentage ajouté aux kWh rechargés à la maison.', afficher: (x) => fmtNombre.format(nombre(x)) + ' %' },
+  // v2.2 (retour n°22) : délai du bandeau « pense à sauvegarder » sur l'Accueil.
+  rappelJours:  { objet: 'reglages', libelle: 'Rappel de sauvegarde', unite: 'jours', obligatoire: true, min: 1, max: 365, entier: true,
+                  aide: 'Un bandeau apparaît sur l’Accueil quand la dernière sauvegarde est plus ancienne que ce délai.',
+                  afficher: (x) => 'après ' + pluriel(nombre(x) || 7, 'jour') }
 };
 
 const valeurParametre = (cle) => donnees[PARAMETRES[cle].objet][cle];
@@ -984,8 +1143,11 @@ function ouvrirParametre(cle) {
   const type = p.type || 'number';
   champ.type = type;
   // Champ chiffré : step="any" accepte les décimales, inputmode ouvre le pavé numérique de l'iPhone.
-  if (type === 'number') { champ.step = 'any'; champ.min = '0'; champ.inputMode = 'decimal'; }
-  else { champ.removeAttribute('step'); champ.removeAttribute('min'); champ.inputMode = type === 'text' ? 'text' : ''; }
+  // min / max / entier (facultatifs dans PARAMETRES) : le navigateur refuse lui-même une valeur hors bornes.
+  if (type === 'number') {
+    champ.step = p.entier ? '1' : 'any'; champ.min = String(p.min ?? 0); champ.inputMode = p.entier ? 'numeric' : 'decimal';
+    if (p.max !== undefined) champ.max = String(p.max); else champ.removeAttribute('max');
+  } else { ['step', 'min', 'max'].forEach((a) => champ.removeAttribute(a)); champ.inputMode = type === 'text' ? 'text' : ''; }
   champ.maxLength = type === 'text' ? 40 : 524288;
   champ.required = !!p.obligatoire;
   const val = valeurParametre(cle);
@@ -1041,5 +1203,13 @@ brancherFormulaires();
 brancherReglages();
 toutAfficher();
 naviguer();
+// v2.2 — Demande au navigateur de protéger les données (Safari décide seul, sans garantie).
+Storage.demanderPersistance().then((etat) => {
+  $('#info-persistance').textContent = {
+    oui: 'Stockage protégé : le navigateur ne doit pas effacer ces données pour faire de la place. Supprimer l’icône de l’appli les efface quand même : garde tes sauvegardes.',
+    non: 'Stockage non protégé : Safari peut effacer les données d’un site peu utilisé. Ouvre l’appli par son icône et sauvegarde régulièrement.',
+    inconnu: ''
+  }[etat];
+});
 // Données du navigateur illisibles : on prévient (une copie a été gardée, rien n'est perdu).
 if (Storage.erreurLecture()) informer('Données illisibles', 'Une copie a été conservée dans ce navigateur. Importe ta sauvegarde JSON, ou mets l’appli à jour. (' + Storage.erreurLecture() + ')');

@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Suivi R5">
-  <link rel="icon" href="assets/icone-r5.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/apple-touch-icon.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -46,6 +46,12 @@
           <div class="hero-sous-titre" id="hero-sous-titre">Renault 5 E-Tech</div>
           <h1 id="hero-titre">Ma R5</h1>
         </div>
+      </div>
+
+      <!-- v2.2 (retour n°22) : rappel de sauvegarde, placé en haut pour être vu dès l'ouverture, visible quand la dernière date de plus de N jours -->
+      <div class="bandeau bandeau-alerte" id="bandeau-sauvegarde" role="status" hidden>
+        <span id="bandeau-sauvegarde-texte"></span>
+        <button class="bouton bouton-principal petit" data-action="sauvegarder">Sauvegarder maintenant</button>
       </div>
 
       <div class="grille-accueil">
@@ -106,7 +112,8 @@
     <section id="ecran-recharges" class="ecran" hidden>
       <div class="entete-ecran">
         <h1>Recharges et relevés</h1>
-        <button class="bouton bouton-principal petit" data-ouvrir="dialog-recharge">+ Recharge</button>
+        <!-- v2.2 (retour n°21) : ce bouton suit le filtre (« + Recharge » ou « + Relevé »), voir afficherHistorique() -->
+        <button class="bouton bouton-principal petit" id="btn-ajout-historique">+ Recharge</button>
       </div>
       <div class="filtres" role="group" aria-label="Filtrer la liste">
         <button class="filtre actif" data-filtre="recharges">Recharges</button>
@@ -121,6 +128,13 @@
     <section id="ecran-stats" class="ecran" hidden>
       <h1>Statistiques</h1>
 
+      <!-- v2.2 (retour n°19) : ce que l'électricité a coûté au total depuis l'achat -->
+      <div class="carte">
+        <div class="libelle">Énergie depuis l'achat</div>
+        <div class="valeur-heros valeur-neutre num" id="stats-energie-total">—</div>
+        <div class="detail" id="stats-energie-total-detail"></div>
+      </div>
+
       <div class="carte">
         <div class="libelle">Économisé depuis l'achat</div>
         <div class="valeur-heros num" id="stats-economie">—</div>
@@ -134,7 +148,7 @@
       </div>
 
       <div class="grille-kpi">
-        <div class="carte"><div class="libelle">Énergie au 100 km</div><div class="valeur num" id="stats-cout100">—</div></div>
+        <div class="carte"><div class="libelle">Surcoût maison</div><div class="valeur num" id="stats-surcout">—</div><div class="detail" id="stats-surcout-detail">par mois, sur la facture d'électricité</div></div>
         <div class="carte"><div class="libelle">Conso moyenne</div><div class="valeur num" id="stats-conso">—</div><div class="detail">kWh/100 km</div></div>
         <div class="carte"><div class="libelle">Km par semaine</div><div class="valeur num" id="stats-km-semaine">—</div><div class="detail" id="stats-km-semaine-detail">moyenne des relevés</div></div>
         <div class="carte"><div class="libelle">Prix moyen du kWh</div><div class="valeur num" id="stats-prix-kwh">—</div><div class="detail" id="stats-prix-kwh-detail"></div></div>
@@ -145,8 +159,9 @@
           <h2 class="titre-graphe">Énergie par mois</h2>
           <div class="barres" id="stats-energie"></div>
           <div class="legende">
-            <span><i class="pastille pastille-borne"></i>Borne</span>
+            <span><i class="pastille pastille-borne"></i>Borne travail</span>
             <span><i class="pastille pastille-maison"></i>Maison</span>
+            <span><i class="pastille pastille-route"></i>Route</span>
           </div>
         </div>
         <div class="carte">
@@ -155,10 +170,15 @@
         </div>
       </div>
 
+      <!-- v2.2 (retours n°20 et 28) : où je recharge, en kWh ET en euros -->
       <div class="carte">
-        <h2 class="titre-graphe">Borne ou maison (kWh)</h2>
+        <h2 class="titre-graphe">Où je recharge</h2>
         <div class="repartition" id="stats-repartition"></div>
-        <div class="legende" id="stats-repartition-legende"></div>
+        <table class="tableau-lieux" id="stats-lieux">
+          <thead><tr><th scope="col">Lieu</th><th scope="col">kWh</th><th scope="col">Coût</th><th scope="col">€/kWh</th><th scope="col">Part (kWh)</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="detail" id="stats-lieux-note"></p>
       </div>
     </section>
 
@@ -197,12 +217,15 @@
         <h2>Sauvegarde</h2>
         <p class="detail" id="info-export"></p>
         <div class="actions-ligne">
-          <button class="bouton" id="btn-exporter">Exporter (JSON)</button>
-          <label class="bouton">Importer (JSON)
-            <input type="file" id="input-import" accept="application/json,.json" hidden>
+          <button class="bouton bouton-principal" data-action="sauvegarder">Sauvegarder</button>
+          <!-- Pas d'attribut accept : sur iPhone il peut griser les fichiers .json. Le contenu est vérifié après lecture. -->
+          <label class="bouton">Restaurer une sauvegarde
+            <input type="file" id="input-import" hidden>
           </label>
         </div>
-        <p class="detail">L'import remplace toutes les données de cet appareil.</p>
+        <p class="detail">Sur iPhone, « Sauvegarder » ouvre la feuille de partage : choisis « Enregistrer dans Fichiers », puis ton dossier iCloud Drive. La restauration remplace toutes les données de cet appareil, après confirmation.</p>
+        <ul class="parametres" id="resume-sauvegarde"></ul>
+        <p class="detail" id="info-persistance"></p>
       </div>
 
       <div class="carte bloc">
@@ -271,13 +294,17 @@
   <form method="dialog" id="form-recharge">
     <h2 data-titre-ajout="Nouvelle recharge" data-titre-modif="Modifier la recharge">Nouvelle recharge</h2>
     <div class="champ-type" role="radiogroup" aria-label="Type de recharge">
-      <label><input type="radio" name="type" value="borne" checked required> Borne</label>
+      <label><input type="radio" name="type" value="borne" checked required> Travail</label>
       <label><input type="radio" name="type" value="maison"> Maison</label>
+      <label><input type="radio" name="type" value="route"> Route</label>
     </div>
     <label>Date <input type="date" name="date" required></label>
     <label>Énergie (kWh) <input type="number" name="kwh" step="any" min="0" inputmode="decimal" required></label>
     <label>Kilométrage au compteur <input type="number" name="km" step="any" min="0" inputmode="numeric"></label>
     <label>Coût (€) <input type="number" name="cout" step="any" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
+    <!-- v2.2 (retour n°27) : l'arrondi dépend de la borne utilisée, on le choisit à chaque recharge borne -->
+    <label class="case" id="champ-arrondi-recharge"><input type="checkbox" name="arrondi"> Cette borne facture chaque kWh entamé (11,02 kWh = 12 kWh payés)</label>
+    <label>Lieu ou note (facultatif) <input type="text" name="note" maxlength="80" placeholder="ex. aire d'autoroute, n° de borne"></label>
     <p class="detail" id="apercu-cout"></p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
@@ -324,9 +351,9 @@
   <form method="dialog" id="form-tarif">
     <h2 id="tarif-titre">Nouveau tarif</h2>
     <label id="champ-depuis">Applicable à partir du <input type="date" name="depuis"></label>
-    <label id="champ-mois">Mois concerné <input type="month" name="mois"></label>
+    <label id="champ-mois">Applicable à partir du mois de <input type="month" name="mois"></label>
     <label><span id="tarif-unite">Prix TTC (€/kWh)</span> <input type="number" name="prix" step="any" min="0" inputmode="decimal" required></label>
-    <label class="case" id="champ-arrondi"><input type="checkbox" name="arrondi"> Chaque kWh entamé est facturé (ex. 11,02 kWh = 12 kWh payés)</label>
+    <p class="detail" id="tarif-aide"></p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>

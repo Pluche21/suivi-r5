@@ -21,7 +21,7 @@ par rapport à une voiture diesel.
 | `app.js` | Logique : calculs, affichage, formulaires, import / export |
 | `storage.js` | Stockage des données (aujourd'hui : le navigateur) |
 | `assets/accueil-defaut.svg` | Image neutre de l'accueil (la vraie photo se choisit dans Réglages) |
-| `assets/icone-r5.svg`, `assets/apple-touch-icon.png` | Icône de l'appli (dessin original d'une R5), pour l'écran d'accueil de l'iPhone |
+| `assets/apple-touch-icon.png` | Icône de l'appli (illustration d'une R5 de nuit, sans logo), pour l'écran d'accueil de l'iPhone et l'onglet du navigateur |
 
 ## Versions
 
@@ -30,3 +30,4 @@ par rapport à une voiture diesel.
 - **v1.2** : listes Recharges, Relevés et Dépenses regroupées par mois (sections repliables avec totaux), catégorie de dépense « Financement » comptée à part de l'entretien.
 - **v2.0** : véhicule, tarifs (maison, borne, gazole) et réglages de calcul modifiables dans Réglages ; carte « Coût total » cliquable avec écran Détail ligne par ligne ; icône de l'appli ; format de données passé au schéma 2 (migration automatique, copie de sécurité faite avant).
 - **v2.1** : écran Statistiques (graphiques dessinés sans bibliothèque, gain mensuel diesel contre électrique), bilan de revente (simulation puis vente réelle), Accueil avec le coût total seul (détail au toucher), Réglages : un toucher sur une ligne ouvre une petite fenêtre pour modifier ce seul paramètre.
+- **v2.2** : sauvegarde par la feuille de partage de l'iPhone (« Enregistrer dans Fichiers »), restauration vérifiée champ par champ avec comparaison avant remplacement et copie de secours, rappel de sauvegarde sur l'Accueil après 7 jours (réglable), stockage persistant demandé au navigateur ; 3e type de recharge « Route » (coût saisi, prix au kWh affiché), option « kWh entamé » choisie à chaque recharge borne, champ « Lieu ou note » ; Statistiques : total énergie depuis l'achat, tableau « Où je recharge » (kWh, €, €/kWh, part) et surcoût maison moyen par mois ; bouton « + Relevé » dans l'onglet Relevés, tarif gazole à un seul champ mois ; nouvelle icône ; format de données passé au schéma 3 (migration automatique, copie de sécurité faite avant).

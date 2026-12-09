@@ -5,6 +5,11 @@
    Demain (NAS + base de données) : on réécrit uniquement ce fichier,
    en gardant les mêmes fonctions (charger, sauvegarder, ...).
    Les écrans et les calculs (app.js) ne changeront pas.
+
+   v2.2 : ce fichier sait aussi VÉRIFIER les données (fonction nettoyer) :
+   - à l'import d'une sauvegarde, en mode STRICT : un fichier douteux est refusé avec un message clair,
+     et les données actuelles ne sont pas touchées ;
+   - au démarrage, en mode TOLÉRANT : une valeur abîmée est corrigée au mieux, rien n'est jeté.
    ===================================================================== */
 
 const Storage = (() => {
@@ -12,8 +17,15 @@ const Storage = (() => {
   const CLE_PHOTO = 'suivi-r5:photo'; // la photo reste à part : jamais exportée
   const CLE_CADRAGE = 'suivi-r5:cadrage'; // position de la photo, reste aussi sur l'appareil
   const CLE_ILLISIBLE = 'suivi-r5:illisible';    // copie de données qu'on n'a pas su lire (jamais effacée par l'appli)
-  const CLE_SAUVEGARDE_V1 = 'suivi-r5:avant-v2'; // copie de sécurité faite une seule fois, avant la migration 1 -> 2
-  const VERSION_SCHEMA = 2;           // à incrémenter si la structure change
+  const CLE_AVANT_REMPLACEMENT = 'suivi-r5:avant-import'; // v2.2 : copie des données juste avant un import (une seule, écrasée à chaque fois)
+  const CLE_DERNIER_EXPORT = 'suivi-r5:dernier-export';   // v2.2 : date de la dernière sauvegarde, propre à CET appareil (hors fichier)
+  const VERSION_SCHEMA = 3;           // à incrémenter si la structure change
+  // Copie de sécurité faite une seule fois avant chaque migration : 'suivi-r5:avant-v2', puis 'suivi-r5:avant-v3'...
+  const CLE_AVANT_MIGRATION = 'suivi-r5:avant-v' + VERSION_SCHEMA;
+
+  const TAILLE_MAX_FICHIER = 5 * 1024 * 1024; // 5 Mo : une vraie sauvegarde pèse quelques dizaines de Ko
+  const MAX_ELEMENTS = 20000;                  // par liste : de quoi tenir des dizaines d'années
+  const TYPES_RECHARGE = ['borne', 'maison', 'route'];
 
   // Structure vide : c'est le "plan" de toutes les données de l'appli.
   function donneesVides() {
@@ -32,60 +44,187 @@ const Storage = (() => {
         revente: null,     // { date, prix, km } le jour où tu vends
         reventeEstimee: null // € : simulation « si je la vendais » (facultatif, ajouté en v2.1, n'entre pas dans le coût)
       },
-      recharges: [],       // { id, date, type: 'borne'|'maison', kwh, cout, km, note }
+      // type : 'borne' (travail), 'maison' ou 'route' (v2.2 : borne publique, autoroute, coût toujours saisi)
+      // arrondi (v2.2, borne seulement) : true si cette borne facture chaque kWh entamé
+      // note : lieu, exploitant ou remarque libre
+      recharges: [],       // { id, date, type, kwh, cout, km, note, arrondi? }
       releves: [],         // { id, date, km, kmSemaine, batterie, autonomie }
       depenses: [],        // { id, date, categorie, description, montant, km }
       tarifs: {
         maison: [],        // { id, depuis: AAAA-MM-JJ, prix: €/kWh }
-        borne: [],         // { id, depuis: AAAA-MM-JJ, prix: €/kWh, arrondi?: true si chaque kWh entamé est facturé }
+        borne: [],         // { id, depuis: AAAA-MM-JJ, prix: €/kWh }
         gazole: []         // { id, mois: AAAA-MM, prix: €/L }
       },
       reglages: {
         consoDiesel: 6.3,  // L/100 km de la voiture thermique de référence
-        pertesMaison: 0    // % ajouté aux kWh maison (pertes de recharge)
-      },
-      dernierExport: null  // date ISO du dernier export JSON
+        pertesMaison: 0,   // % ajouté aux kWh maison (pertes de recharge)
+        rappelJours: 7     // v2.2 : bandeau « pense à sauvegarder » au-delà de ce nombre de jours
+      }
     };
   }
 
-  // Complète un objet incomplet avec les valeurs par défaut (robustesse).
-  function completer(d) {
+  /* ---------- Vérification des données (v2.2) ----------
+     nettoyer() reconstruit un objet PROPRE champ par champ (liste blanche) :
+     un champ inconnu est jeté, un champ absent prend sa valeur par défaut.
+     strict = true  : la première valeur invalide lève une erreur qui dit laquelle (import d'un fichier).
+     strict = false : la valeur invalide est remplacée par une valeur sûre (lecture au démarrage). */
+  function nettoyer(brut, strict) {
+    const probleme = (ou, quoi, secours) => {
+      if (strict) throw new Error(`${ou} : ${quoi}.`);
+      console.warn('Valeur corrigée', ou, quoi);
+      return secours;
+    };
+    // Nombre ≥ 0 (accepte "12,5" écrit en texte). vide -> null si facultatif.
+    const num = (v, ou, quoi, { facultatif = true, max = 1e9, defaut = 0 } = {}) => {
+      if (v === null || v === undefined || v === '') return facultatif ? null : probleme(ou, quoi + ' manquant', defaut);
+      const n = typeof v === 'number' ? v : (typeof v === 'string' ? Number(v.replace(',', '.')) : NaN);
+      if (!Number.isFinite(n) || n < 0 || n > max) return probleme(ou, quoi + ' invalide (' + String(v).slice(0, 20) + ')', facultatif ? null : defaut);
+      return n;
+    };
+    // Date réelle du calendrier : « 2026-02-31 » ou « 2026-13 » sont refusés.
+    const existe = (a, m, j = 1) => { const x = new Date(Date.UTC(a, m - 1, j)); return x.getUTCMonth() === m - 1 && x.getUTCDate() === j; };
+    const motif = (v, re, ou, quoi, facultatif) => {
+      if ((v === null || v === undefined || v === '') && facultatif) return '';
+      if (typeof v === 'string' && re.test(v) && existe(...v.split('-').map(Number))) return v;
+      return probleme(ou, quoi + ' invalide (' + String(v ?? 'absente').slice(0, 20) + ')', typeof v === 'string' ? v : '');
+    };
+    const date = (v, ou, facultatif = false) => motif(v, /^\d{4}-\d{2}-\d{2}$/, ou, 'date', facultatif);
+    const mois = (v, ou) => motif(v, /^\d{4}-\d{2}$/, ou, 'mois', false);
+    const texte = (v, max, defaut = '') => (typeof v === 'string' ? v.trim().slice(0, max) : (typeof v === 'number' ? String(v) : defaut));
+    const objet = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    const liste = (v, ou) => {
+      if (v === undefined || v === null) return [];
+      if (!Array.isArray(v)) return probleme(ou, 'liste attendue', []);
+      if (v.length > MAX_ELEMENTS) return probleme(ou, 'trop d’éléments (' + v.length + ')', v.slice(0, MAX_ELEMENTS));
+      return v;
+    };
+    // Identifiants : texte, uniques dans chaque liste (un doublon empêcherait de modifier la bonne ligne).
+    const idsVus = new Set();
+    const id = (v, nomListe) => {
+      let x = (typeof v === 'string' && v) || (typeof v === 'number' && String(v)) || '';
+      if (!x || idsVus.has(nomListe + x)) x = nouvelId();
+      idsVus.add(nomListe + x);
+      return x;
+    };
+    // « Recharge n°3 (2026-10-05) » : repère lisible pour le message d'erreur.
+    const repere = (nom, i, x) => `${nom} n°${i + 1}` + (x && typeof x.date === 'string' && x.date ? ` (${x.date})` : '');
+
     const vide = donneesVides();
-    return {
-      ...vide,
-      ...d,
-      vehicule: { ...vide.vehicule, ...(d.vehicule || {}) },
-      tarifs: { ...vide.tarifs, ...(d.tarifs || {}) },
-      reglages: { ...vide.reglages, ...(d.reglages || {}) },
-      recharges: d.recharges || [],
-      releves: d.releves || [],
-      depenses: d.depenses || [],
-      schema: VERSION_SCHEMA
+    const v = objet(brut.vehicule);
+    const vehicule = {
+      nom: texte(v.nom, 40, vide.vehicule.nom) || vide.vehicule.nom,
+      dateAchat: date(v.dateAchat, 'Véhicule', true),
+      prixVehicule: num(v.prixVehicule, 'Véhicule', 'prix') ?? 0,
+      remise: num(v.remise, 'Véhicule', 'remise') ?? 0,
+      aides: num(v.aides, 'Véhicule', 'aides') ?? 0,
+      carteGrise: num(v.carteGrise, 'Véhicule', 'carte grise') ?? 0,
+      reprise: num(v.reprise, 'Véhicule', 'reprise') ?? 0,
+      kmAchat: num(v.kmAchat, 'Véhicule', 'km à l’achat', { max: 5e6 }) ?? 0,
+      batterie: num(v.batterie, 'Véhicule', 'batterie', { max: 500 }),
+      reventeEstimee: num(v.reventeEstimee, 'Véhicule', 'revente estimée'),
+      revente: null
     };
+    if (v.revente) {
+      const r = objet(v.revente);
+      vehicule.revente = {
+        date: date(r.date, 'Vente'),
+        prix: num(r.prix, 'Vente', 'prix', { facultatif: false }),
+        km: num(r.km, 'Vente', 'kilométrage', { max: 5e6 })
+      };
+    }
+
+    const recharges = liste(brut.recharges, 'Recharges').map((x0, i) => {
+      const x = objet(x0), ou = repere('Recharge', i, x);
+      let type = x.type;
+      if (!TYPES_RECHARGE.includes(type)) type = probleme(ou, 'type inconnu (' + String(type).slice(0, 20) + ')', 'borne');
+      const r = {
+        id: id(x.id, 'r'), date: date(x.date, ou), type,
+        kwh: num(x.kwh, ou, 'énergie (kWh)', { facultatif: false, max: 1000 }),
+        cout: num(x.cout, ou, 'coût', { max: 10000 }),
+        km: num(x.km, ou, 'kilométrage', { max: 5e6 }),
+        note: texte(x.note, 80)
+      };
+      if (typeof x.arrondi === 'boolean') r.arrondi = x.arrondi;
+      return r;
+    });
+
+    const releves = liste(brut.releves, 'Relevés').map((x0, i) => {
+      const x = objet(x0), ou = repere('Relevé', i, x);
+      return {
+        id: id(x.id, 'l'), date: date(x.date, ou),
+        km: num(x.km, ou, 'kilométrage', { facultatif: false, max: 5e6 }),
+        kmSemaine: num(x.kmSemaine, ou, 'km de la semaine', { max: 1e5 }),
+        batterie: num(x.batterie, ou, 'batterie (%)', { max: 100 }),
+        autonomie: num(x.autonomie, ou, 'autonomie', { max: 5000 })
+      };
+    });
+
+    const depenses = liste(brut.depenses, 'Dépenses').map((x0, i) => {
+      const x = objet(x0), ou = repere('Dépense', i, x);
+      return {
+        id: id(x.id, 'd'), date: date(x.date, ou),
+        categorie: texte(x.categorie, 40) || 'Autre',
+        description: texte(x.description, 80),
+        montant: num(x.montant, ou, 'montant', { facultatif: false }),
+        km: num(x.km, ou, 'kilométrage', { max: 5e6 })
+      };
+    });
+
+    const t = objet(brut.tarifs);
+    const tarifDate = (nom, lib) => liste(t[nom], 'Tarifs ' + lib).map((x0, i) => {
+      const x = objet(x0), ou = `Tarif ${lib} n°${i + 1}`;
+      const tarif = { id: id(x.id, 't' + nom), depuis: date(x.depuis, ou), prix: num(x.prix, ou, 'prix', { facultatif: false, max: 100 }) };
+      if (x.arrondi === true) tarif.arrondi = true;   // ancien emplacement de l'option (schéma 2) : sert à la migration
+      return tarif;
+    });
+    const tarifs = {
+      maison: tarifDate('maison', 'maison'),
+      borne: tarifDate('borne', 'borne'),
+      gazole: liste(t.gazole, 'Tarifs gazole').map((x0, i) => {
+        const x = objet(x0), ou = `Tarif gazole n°${i + 1}`;
+        return { id: id(x.id, 'tg'), mois: mois(x.mois, ou), prix: num(x.prix, ou, 'prix', { facultatif: false, max: 100 }) };
+      })
+    };
+
+    const g = objet(brut.reglages);
+    const reglages = {
+      consoDiesel: num(g.consoDiesel, 'Réglages', 'conso diesel', { max: 50 }) ?? vide.reglages.consoDiesel,
+      pertesMaison: num(g.pertesMaison, 'Réglages', 'pertes maison', { max: 100 }) ?? vide.reglages.pertesMaison,
+      rappelJours: Math.round(num(g.rappelJours, 'Réglages', 'rappel de sauvegarde', { max: 365 }) ?? vide.reglages.rappelJours) || vide.reglages.rappelJours
+    };
+
+    return { schema: VERSION_SCHEMA, vehicule, recharges, releves, depenses, tarifs, reglages };
   }
 
-  // Donne un id à tout élément qui n'en aurait pas (saisies ET tarifs).
-  function ajouterIds(d) {
-    ['recharges', 'releves', 'depenses'].forEach((liste) => {
-      (d[liste] || []).forEach((x) => { if (!x.id) x.id = nouvelId(); });
-    });
-    ['maison', 'borne', 'gazole'].forEach((liste) => {
-      ((d.tarifs || {})[liste] || []).forEach((x) => { if (!x.id) x.id = nouvelId(); });
-    });
+  // Tarif borne en vigueur à une date (même règle que tarifObjetA dans app.js) : sert à la migration 2 -> 3.
+  function tarifBorneA(liste, date) {
+    const tries = liste.filter((x) => x.depuis).sort((a, b) => a.depuis.localeCompare(b.depuis));
+    let tarif = {};                     // avant le tout premier tarif : pas d'arrondi (règle de la v1.1)
+    tries.forEach((x) => { if (x.depuis <= date) tarif = x; });
+    return tarif;
   }
 
-  // MIGRATION : met à niveau un fichier créé par une version plus ancienne.
-  // Schéma 1 -> 2 : les tarifs reçoivent un id (pour pouvoir les modifier), le véhicule un champ « batterie ».
-  // v2.1 reste au schéma 2 : « reventeEstimee » est un champ FACULTATIF ajouté par completer(), il ne sert qu’à l’écran « Bilan de revente ».
-  // Rien n'est supprimé ni recalculé : on ne fait qu'AJOUTER. Un fichier plus récent que l'appli est refusé.
-  function migrer(d) {
-    const version = Number(d.schema) || 1;
+  // MIGRATION : met à niveau un fichier créé par une version plus ancienne. On ne fait qu'AJOUTER ou DÉPLACER.
+  // Schéma 1 -> 2 : les tarifs reçoivent un id (fait par nettoyer), le véhicule un champ « batterie ».
+  // Schéma 2 -> 3 (v2.2) : l'option « kWh entamé » passe du TARIF borne à CHAQUE RECHARGE borne (retour n°27 :
+  //   la règle dépend de la borne utilisée). Chaque ancienne recharge reçoit la valeur de son tarif de l'époque :
+  //   les coûts déjà calculés ne bougent donc pas d'un centime. Nouveau type de recharge possible : 'route'.
+  // Un fichier plus récent que l'appli est refusé.
+  function migrer(brut, strict) {
+    if (!brut || typeof brut !== 'object' || Array.isArray(brut)) throw new Error('Ce fichier ne contient pas de données lisibles.');
+    const version = Number(brut.schema) || 1;
     if (version > VERSION_SCHEMA) {
       throw new Error('Ce fichier vient d’une version plus récente de l’appli (schéma ' + version + '). Mets l’appli à jour.');
     }
-    const complet = completer(d);
-    ajouterIds(complet);
-    return complet;
+    const d = nettoyer(brut, strict);
+    if (version < 3) {
+      d.recharges.forEach((r) => {
+        if (r.type === 'borne' && r.arrondi === undefined) r.arrondi = !!tarifBorneA(d.tarifs.borne, r.date).arrondi;
+      });
+    }
+    d.tarifs.borne.forEach((x) => { delete x.arrondi; });   // l'option vit désormais sur chaque recharge
+    d.recharges.forEach((r) => { if (r.type !== 'borne') delete r.arrondi; });
+    return d;
   }
 
   // Lecture au démarrage. Règle d'or : on ne remplace JAMAIS des données illisibles par du vide sans en garder une copie.
@@ -95,12 +234,16 @@ const Storage = (() => {
     if (!brut) return donneesVides();
     try {
       const d = JSON.parse(brut);
-      const aMigrer = (Number(d.schema) || 1) < VERSION_SCHEMA;
+      const aMigrer = d && (Number(d.schema) || 1) < VERSION_SCHEMA;
       // Copie intacte AVANT de migrer (une seule fois). Si elle échoue (stockage plein), on migre quand même en mémoire.
-      if (aMigrer && !localStorage.getItem(CLE_SAUVEGARDE_V1)) {
-        try { localStorage.setItem(CLE_SAUVEGARDE_V1, brut); } catch (e) { console.warn('Copie de sécurité impossible', e); }
+      if (aMigrer && !localStorage.getItem(CLE_AVANT_MIGRATION)) {
+        try { localStorage.setItem(CLE_AVANT_MIGRATION, brut); } catch (e) { console.warn('Copie de sécurité impossible', e); }
       }
-      const migre = migrer(d);
+      // Avant la v2.2, la date du dernier export était rangée dans les données : on la déplace (une seule fois).
+      if (d && typeof d.dernierExport === 'string' && !localStorage.getItem(CLE_DERNIER_EXPORT)) {
+        try { localStorage.setItem(CLE_DERNIER_EXPORT, d.dernierExport); } catch (e) { /* stockage plein */ }
+      }
+      const migre = migrer(d, false);   // tolérant : on corrige, on ne jette rien
       if (aMigrer) {
         try { localStorage.setItem(CLE_DONNEES, JSON.stringify(migre)); } catch (e) { console.warn('Écriture migrée impossible', e); }
       }
@@ -114,8 +257,19 @@ const Storage = (() => {
     }
   }
 
+  // Lève une erreur si le navigateur refuse d'écrire (stockage plein) : l'appelant doit le savoir.
   function sauvegarder(donnees) {
     localStorage.setItem(CLE_DONNEES, JSON.stringify(donnees));
+  }
+
+  // v2.2 — Remplacement complet (import) : copie de l'ancien contenu, PUIS écriture du nouveau.
+  // Si l'écriture échoue, l'erreur remonte et les données actuelles restent celles d'avant.
+  function remplacer(nouvelles) {
+    const ancien = localStorage.getItem(CLE_DONNEES);
+    if (ancien) {
+      try { localStorage.setItem(CLE_AVANT_REMPLACEMENT, ancien); } catch (e) { console.warn('Copie avant import impossible', e); }
+    }
+    sauvegarder(nouvelles);
   }
 
   // Identifiant unique pour chaque élément (utile pour une future base).
@@ -129,12 +283,32 @@ const Storage = (() => {
     return JSON.stringify(donnees, null, 2);
   }
 
+  // Import STRICT : tout doit être valide, sinon un message dit quoi et où. Rien n'est enregistré ici.
   function importerTexte(texte) {
-    const d = JSON.parse(texte); // lève une erreur si le fichier est invalide
-    if (typeof d !== 'object' || d === null || !('vehicule' in d)) {
-      throw new Error("Ce fichier ne ressemble pas à une sauvegarde Suivi R5.");
+    if (texte.length > TAILLE_MAX_FICHIER) throw new Error('Fichier trop gros (plus de 5 Mo) : ce n’est pas une sauvegarde Suivi R5.');
+    let d;
+    try { d = JSON.parse(texte); } catch (e) { throw new Error('Ce fichier n’est pas au format JSON.'); }
+    if (typeof d !== 'object' || d === null || Array.isArray(d) || !('vehicule' in d)) {
+      throw new Error('Ce fichier ne ressemble pas à une sauvegarde Suivi R5.');
     }
-    return migrer(d);
+    return migrer(d, true);
+  }
+
+  // --- Date de la dernière sauvegarde (propre à cet appareil, jamais dans le fichier) ---
+  function dernierExport() { return localStorage.getItem(CLE_DERNIER_EXPORT); }
+  function noterExport() {
+    try { localStorage.setItem(CLE_DERNIER_EXPORT, new Date().toISOString()); } catch (e) { console.warn('Date d’export non mémorisée', e); }
+  }
+
+  // --- Stockage « persistant » : demande au navigateur de ne pas effacer les données s'il manque de place.
+  // Safari décide seul (plus facilement pour une app ajoutée à l'écran d'accueil) : aucune garantie.
+  // Renvoie 'oui', 'non' ou 'inconnu' (navigateur qui ne sait pas répondre).
+  async function demanderPersistance() {
+    try {
+      if (!navigator.storage || !navigator.storage.persist) return 'inconnu';
+      if (await navigator.storage.persisted()) return 'oui';
+      return (await navigator.storage.persist()) ? 'oui' : 'non';
+    } catch (e) { return 'inconnu'; }
   }
 
   // --- Photo d'accueil : stockée seule, jamais dans l'export ---
@@ -152,8 +326,8 @@ const Storage = (() => {
   }
 
   return {
-    charger, sauvegarder, nouvelId, donneesVides, erreurLecture: () => erreurChargement,
-    exporterTexte, importerTexte,
+    charger, sauvegarder, remplacer, nouvelId, donneesVides, erreurLecture: () => erreurChargement,
+    exporterTexte, importerTexte, dernierExport, noterExport, demanderPersistance,
     chargerPhoto, sauvegarderPhoto, supprimerPhoto, chargerCadrage, sauvegarderCadrage
   };
 })();
