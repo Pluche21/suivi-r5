@@ -7,6 +7,7 @@
 
 /* ---------- 1. Variables : thème sombre par défaut ---------- */
 :root {
+  color-scheme: dark;         /* v2.4 : les éléments natifs (date, clavier, menus) suivent le thème */
   --fond: #0E0F11;
   --surface: #17191D;
   --surface-2: #1F2227;
@@ -29,6 +30,7 @@
 /* Thème clair automatique si le Mac / l'iPhone est en mode clair */
 @media (prefers-color-scheme: light) {
   :root {
+    color-scheme: light;
     --fond: #F5F5F7;
     --surface: #FFFFFF;
     --surface-2: #ECECEF;
@@ -355,7 +357,10 @@ button.parametre:hover { background: var(--surface-2); }
 
 /* Bandeau « pense à sauvegarder » (v2.3) : une seule ligne, discret, sous les boutons d'action. Texte à gauche, petit bouton à droite, même sur iPhone. */
 .bandeau-alerte { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px;
-  border: 1px solid var(--accent-doux); font-size: 13px; }
+  border: 0; background: none; font-size: 13px; color: var(--texte-2); }
+/* v2.4 : une vraie ligne sobre, sans cadre coloré ; le bouton est un simple lien jaune */
+.bandeau-alerte .bouton { background: none; color: var(--accent); min-height: 36px; padding: 0 8px; font-weight: 650; }
+@media (prefers-color-scheme: light) { .bandeau-alerte .bouton { color: #8A6400; } }
 
 /* Gros chiffre sans couleur « économie » (le vert est réservé aux gains) */
 .valeur-neutre { color: var(--texte); }
@@ -382,3 +387,59 @@ button.parametre:hover { background: var(--surface-2); }
 .unite { font-size: .55em; font-weight: 500; color: var(--texte-2); }
 /* iPhone : photo d'accueil moins haute pour remonter le chiffre d'économie */
 @media (max-width: 760px) { #hero { height: 220px; } }
+
+/* ---------- v2.4 ---------- */
+/* Bouton « + » : pilule en haut de la colonne sur Mac, bouton rond surélevé au milieu de la barre d'onglets sur iPhone */
+.nav-ajout {
+  order: -1; display: flex; align-items: center; justify-content: center; gap: 8px; height: 44px; margin-bottom: 12px;
+  border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-texte); font: 650 14px var(--police); cursor: pointer;
+}
+.nav-logo { order: -2; }
+@media (max-width: 760px) {
+  .nav-ajout { order: 0; flex: 0 0 56px; width: 56px; height: 56px; margin: -22px 4px 0; border-radius: 50%; box-shadow: 0 6px 18px rgba(0,0,0,.4); }
+  .nav-ajout span { display: none; }
+  .nav-ajout svg { width: 26px; height: 26px; stroke-width: 2.5; }
+}
+.menu-ajout { display: flex; flex-direction: column; gap: 10px; }
+
+/* Jalon : jauge de progression */
+.jalon-texte { font-size: 17px; font-weight: 650; margin-top: 6px; }
+.jauge { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; margin-top: 12px; }
+.jauge-remplie { height: 100%; border-radius: 5px; background: var(--accent); transition: width .6s ease-out; }
+
+/* Suppression : ✕ discret (rouge seulement au survol), balayage = texte rouge qui apparaît à droite de la carte */
+.ligne .bouton-danger { color: var(--texte-2); opacity: .55; }
+.ligne .bouton-danger:hover { color: var(--rouge); opacity: 1; }
+.ligne { position: relative; touch-action: pan-y; }
+.ligne::after { content: 'Supprimer'; position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%);
+  color: var(--rouge); font-weight: 600; font-size: 14px; opacity: 0; white-space: nowrap; }
+.ligne.balayage-actif::after { opacity: .6; }
+.ligne.balayage-pret::after { opacity: 1; }
+.liste { overflow-x: clip; }
+
+/* Grand écran (34 pouces) : le contenu s'étale sur 3 colonnes au lieu d'une bande étroite */
+@media (min-width: 1700px) {
+  .contenu { max-width: 2000px; }
+  #ecran-accueil { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; align-content: start; }
+  #ecran-accueil > * { grid-column: 1 / -1; }
+  #ecran-accueil > .grille-accueil { grid-column: 1 / 3; }
+  #ecran-accueil > .actions { grid-column: 3; }
+  #ecran-accueil > #carte-jalons { grid-column: 3; grid-row: 3; }
+  #ecran-accueil > #bandeau-sauvegarde { grid-column: 1 / 3; }
+  #ecran-accueil > #bandeau-info { grid-column: 1 / 3; }
+  #ecran-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; align-content: start; }
+  #ecran-stats > h1, #ecran-stats > .grille-kpi, #ecran-stats > .grille-graphes { grid-column: 1 / -1; }
+  #ecran-stats > .carte:nth-of-type(1) { order: 1; }
+  #ecran-stats > .carte:nth-of-type(2) { order: 2; }
+  #ecran-stats > .carte:last-child { order: 3; }
+  #ecran-stats > .grille-kpi { order: 4; }
+  #ecran-stats > .grille-graphes { order: 5; }
+}
+
+/* Pastilles sous le grand chiffre */
+.pastilles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pastilles:empty { display: none; }
+.pastille-info, .pastille-action { font: 600 13px var(--police); padding: 7px 12px; border-radius: 999px; border: 0; }
+.pastille-info { background: color-mix(in srgb, var(--vert) 16%, transparent); color: var(--vert); }
+.pastille-neutre { background: var(--surface-2); color: var(--texte-2); }
+.pastille-action { background: var(--accent); color: var(--accent-texte); cursor: pointer; min-height: 32px; }
