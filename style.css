@@ -357,7 +357,10 @@ button.parametre:hover { background: var(--surface-2); }
 
 /* Bandeau « pense à sauvegarder » (v2.3) : une seule ligne, discret, sous les boutons d'action. Texte à gauche, petit bouton à droite, même sur iPhone. */
 .bandeau-alerte { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px;
-  border: 1px solid var(--accent-doux); font-size: 13px; }
+  border: 0; background: none; font-size: 13px; color: var(--texte-2); }
+/* v2.4 : une vraie ligne sobre, sans cadre coloré ; le bouton est un simple lien jaune */
+.bandeau-alerte .bouton { background: none; color: var(--accent); min-height: 36px; padding: 0 8px; font-weight: 650; }
+@media (prefers-color-scheme: light) { .bandeau-alerte .bouton { color: #8A6400; } }
 
 /* Gros chiffre sans couleur « économie » (le vert est réservé aux gains) */
 .valeur-neutre { color: var(--texte); }
@@ -432,3 +435,11 @@ button.parametre:hover { background: var(--surface-2); }
   #ecran-stats > .grille-kpi { order: 4; }
   #ecran-stats > .grille-graphes { order: 5; }
 }
+
+/* Pastilles sous le grand chiffre */
+.pastilles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pastilles:empty { display: none; }
+.pastille-info, .pastille-action { font: 600 13px var(--police); padding: 7px 12px; border-radius: 999px; border: 0; }
+.pastille-info { background: color-mix(in srgb, var(--vert) 16%, transparent); color: var(--vert); }
+.pastille-neutre { background: var(--surface-2); color: var(--texte-2); }
+.pastille-action { background: var(--accent); color: var(--accent-texte); cursor: pointer; min-height: 32px; }

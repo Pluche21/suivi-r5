@@ -253,6 +253,22 @@ function serieReleves() {
   return { n, cetteSemaine };
 }
 
+// v2.4 — Pastilles sous le grand chiffre : l'info du mois et l'action du moment (inspirées de la maquette de l'autre appli).
+function afficherPastilles(aDesDonnees) {
+  const zone = $('#pastilles-accueil');
+  zone.replaceChildren();
+  if (!aDesDonnees) return;
+  const m = statsParMois().find((l) => l.mois === aujourdhui().slice(0, 7));
+  if (m && m.diesel > 0) {
+    const gain = m.diesel - (m.borne + m.maison + m.route);
+    zone.append(el('span', { class: 'pastille-info' + (gain < 0 ? ' pastille-neutre' : '') }, `${gain < 0 ? '−' : '+'}${fmtEuro.format(Math.abs(gain))} ce mois-ci`));
+  }
+  const serie = serieReleves();
+  if (serie.n && !serie.cetteSemaine) {
+    zone.append(el('button', { type: 'button', class: 'pastille-action', onclick: () => ouvrir('dialog-releve') }, 'Relevé de la semaine ›'));
+  }
+}
+
 function afficherJalons() {
   const p = prochainJalon();
   const serie = serieReleves();
@@ -296,6 +312,7 @@ function afficherAccueil() {
     ? `Soit environ ${fmtEuro2.format(c.economie / jAchat)} de gagnés chaque jour (estimation)` : '';
 
   afficherJalons();
+  afficherPastilles(aDesDonnees);
 
   // Bandeau discret : dernière recharge
   const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
@@ -362,7 +379,7 @@ function brancherBalayage(li, onSupprimer) {
   li.addEventListener('touchmove', (e) => {
     if (x0 === null || vertical) return;
     const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
-    if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 8) { vertical = true; remettre(); return; }   // l'utilisateur fait défiler la page
+    if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 8) { vertical = true; dx = 0; remettre(); return; }   // l'utilisateur fait défiler la page
     dx = Math.min(0, mx);
     li.style.transform = `translateX(${Math.max(dx, -130)}px)`;
     li.classList.toggle('balayage-actif', dx < -20);
@@ -457,7 +474,7 @@ function resumeDepenses(mois, items) {
 // on la masque dans la liste pour pouvoir scanner. Elle reste visible dans le formulaire de modification.
 function notesRepetees() {
   const n = {};
-  donnees.recharges.forEach((r) => { if (r.note) n[r.note] = (n[r.note] || 0) + 1; });
+  donnees.recharges.forEach((r) => { if (r.note && typeDe(r) !== 'route') n[r.note] = (n[r.note] || 0) + 1; });   // jamais sur la route : le lieu y est l'info clé
   return new Set(Object.keys(n).filter((k) => n[k] >= 3));
 }
 
@@ -465,7 +482,7 @@ function ligneRecharge(x, repetees = notesRepetees()) {
   const titre = NOM_TYPE[typeDe(x)];
   // Route : on affiche aussi le prix payé au kWh, pour comparer les exploitants (retour n°28).
   const prixKwh = typeDe(x) === 'route' && coutSaisi(x) && nombre(x.kwh) > 0 ? fmtPrix.format(nombre(x.cout) / nombre(x.kwh)) + ' €/kWh' : '';
-  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', repetees.has(x.note) ? '' : (x.note || '')]
+  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', repetees.has(x.note) && typeDe(x) !== 'route' ? '' : (x.note || '')]
     .filter(Boolean).join(' · ');
   return ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
     () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`),
@@ -1055,6 +1072,7 @@ async function enregistrerFormulaire(e, construire) {
   const liste = LISTE_DU_DIALOG[form.closest('dialog').id];
   const idModif = form.dataset.idModif;
   const objet = construire(form.elements);
+  const jalonsAvant = jalonsAtteints();   // AVANT d'ajouter la saisie : sinon on ne verrait jamais de nouveau jalon
   if (idModif) {
     const ok = await demanderConfirmation({ titre: 'Enregistrer les modifications ?', message: 'L’ancienne version sera remplacée.', bouton: 'Enregistrer' });
     if (!ok) return;
@@ -1067,7 +1085,6 @@ async function enregistrerFormulaire(e, construire) {
   }
   // Le mois de la saisie s'ouvre, pour qu'elle reste visible (même si sa date a changé de mois).
   if (/^\d{4}-\d{2}/.test(objet.date || '')) moisOuverts[liste + ':' + objet.date.slice(0, 7)] = true;
-  const jalonsAvant = jalonsAtteints();
   if (!enregistrerEtAfficher()) return;      // v2.4 : échec (stockage plein) = la fenêtre reste ouverte avec ta saisie
   form.closest('dialog').close();
   const compare = !idModif && liste === 'recharges' ? comparaisonDiesel(objet) : '';
@@ -1084,8 +1101,9 @@ function comparaisonDiesel(r) {
   if (!(c.conso100 > 0) || !(nombre(r.kwh) > 0) || !/^\d{4}-\d{2}/.test(r.date || '')) return '';
   const km = nombre(r.kwh) / c.conso100 * 100;
   const diesel = km * nombre(donnees.reglages.consoDiesel) / 100 * prixGazole(r.date.slice(0, 7));
+  if ((r.type === 'route' && !coutSaisi(r))) return '';   // route sans montant : pas de comparaison
   const cout = coutRecharge({ ...r, type: r.type || 'borne' });
-  if (!(diesel > 0) || !(cout >= 0) || cout >= diesel) return '';   // pas de comparaison flatteuse… ni trompeuse
+  if (!(diesel > 0) || !(cout > 0) || cout >= diesel) return '';   // coût nul = tarif manquant : on ne se vante pas   // pas de comparaison flatteuse… ni trompeuse
   return `recharge enregistrée · ${fmtEuro2.format(cout)} au lieu d’environ ${fmtEuro2.format(diesel)} en diesel (estimation)`;
 }
 
