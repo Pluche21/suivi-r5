@@ -272,13 +272,14 @@ const Storage = (() => {
   }
 
   // v2.2 — Remplacement complet (import) : copie de l'ancien contenu, PUIS écriture du nouveau.
-  // La copie précédente est d'abord effacée (une seule copie, pour ne pas doubler la place prise).
+  // Une seule copie est gardée (la nouvelle remplace la précédente, sans la détruire avant d'avoir réussi).
   // Si la copie OU l'écriture échoue, l'erreur remonte et les données actuelles restent celles d'avant.
   function remplacer(nouvelles) {
     const ancien = localStorage.getItem(CLE_DONNEES);
     if (ancien) {
-      localStorage.removeItem(CLE_AVANT_REMPLACEMENT);
-      localStorage.setItem(CLE_AVANT_REMPLACEMENT, ancien);   // lève une erreur si le stockage est plein : on s'arrête là
+      // v2.4 : pas de removeItem avant : écrire PAR-DESSUS l'ancienne copie ; si le stockage est plein, setItem lève une erreur
+      // et l'ancienne copie reste intacte (avant, elle était effacée d'abord : un échec la détruisait pour rien).
+      localStorage.setItem(CLE_AVANT_REMPLACEMENT, ancien);
     }
     sauvegarder(nouvelles);
   }

@@ -7,6 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Suivi R5</title>
   <meta name="theme-color" content="#0E0F11">
+  <meta name="color-scheme" content="dark light">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Suivi R5">
@@ -26,6 +27,9 @@
     <a href="#stats" data-ecran="stats">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
       <span>Stats</span></a>
+    <!-- v2.4 : bouton « + » permanent (barre d'onglets sur iPhone, haut de la colonne sur Mac) : ajouter depuis n'importe quel écran -->
+    <button type="button" class="nav-ajout" id="btn-ajout" aria-label="Ajouter">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter</span></button>
     <a href="#recharges" data-ecran="recharges">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
       <span>Recharges</span></a>
@@ -79,6 +83,14 @@
       <div class="bandeau bandeau-alerte" id="bandeau-sauvegarde" role="status" hidden>
         <span id="bandeau-sauvegarde-texte"></span>
         <button class="bouton petit" data-action="sauvegarder">Sauvegarder</button>
+      </div>
+
+      <!-- v2.4 : prochain jalon + série de relevés (motivation légère, calculée sur tes données) -->
+      <div class="carte" id="carte-jalons" hidden>
+        <div class="libelle">Prochain jalon</div>
+        <div class="jalon-texte" id="jalon-texte"></div>
+        <div class="jauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="jalon-jauge-zone"><div class="jauge-remplie" id="jalon-jauge"></div></div>
+        <div class="detail" id="jalon-serie"></div>
       </div>
 
       <p class="bandeau" id="bandeau-info"></p>
@@ -291,6 +303,19 @@
 </div>
 
 <!-- ============ FORMULAIRES (fenêtres) ============ -->
+<!-- v2.4 : menu du bouton « + » -->
+<dialog id="dialog-ajout">
+  <form method="dialog">
+    <h2>Ajouter</h2>
+    <div class="menu-ajout">
+      <button type="button" class="bouton bouton-principal" data-ajout="dialog-recharge">Une recharge</button>
+      <button type="button" class="bouton" data-ajout="dialog-releve">Le relevé du lundi</button>
+      <button type="button" class="bouton" data-ajout="dialog-depense">Une dépense</button>
+      <button type="button" class="bouton" data-fermer>Annuler</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="dialog-recharge">
   <form method="dialog" id="form-recharge">
     <h2 data-titre-ajout="Nouvelle recharge" data-titre-modif="Modifier la recharge">Nouvelle recharge</h2>
@@ -305,7 +330,7 @@
     <label>Coût (€) <input type="number" name="cout" step="any" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
     <!-- v2.2 (retour n°27) : l'arrondi dépend de la borne utilisée, on le choisit à chaque recharge borne -->
     <label class="case" id="champ-arrondi-recharge"><input type="checkbox" name="arrondi"> Cette borne facture chaque kWh entamé (11,02 kWh = 12 kWh payés)</label>
-    <label>Lieu ou note (facultatif) <input type="text" name="note" maxlength="80" placeholder="ex. aire d'autoroute, n° de borne"></label>
+    <label>Lieu ou note (facultatif) <input type="text" name="note" maxlength="80" list="lieux-connus" placeholder="ex. aire d'autoroute, n° de borne"><datalist id="lieux-connus"></datalist></label>
     <p class="detail" id="apercu-cout"></p>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
@@ -336,6 +361,7 @@
     <label>Catégorie
       <select name="categorie">
         <option>Révision</option><option>Pneus</option><option>Freins</option>
+        <option>Assurance</option><option>Contrôle technique</option><option>Carte grise</option>
         <option>Pièce</option><option>Financement</option><option>Autre</option>
       </select>
     </label>

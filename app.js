@@ -15,7 +15,7 @@
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.3';
+const VERSION_APPLI = '2.4';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -197,6 +197,83 @@ function statsParMois(d = donnees) {
 
 /* ---------- 3. Affichage ---------- */
 
+// v2.4 — Jalons : des paliers à franchir, calculés à partir de tes données (rien n'est stocké en plus).
+// Chaque jalon = un compteur (économie, km, kWh, nombre de recharges) et la liste de ses paliers.
+const JALONS = [
+  { cle: 'eco',  seuils: [100, 250, 500, 1000, 2000, 3000, 5000], valeur: (c) => c.economie,    texte: (s) => `${fmtEuro.format(s)} économisés` },
+  { cle: 'km',   seuils: [1000, 2500, 5000, 10000, 20000, 50000], valeur: (c) => c.kmParcourus, texte: (s) => `${fmtNombre.format(s)} km parcourus` },
+  { cle: 'kwh',  seuils: [100, 250, 500, 1000, 2500, 5000],       valeur: (c) => c.kwh,         texte: (s) => `${fmtNombre.format(s)} kWh rechargés` },
+  { cle: 'rech', seuils: [10, 25, 50, 100, 250, 500],             valeur: () => donnees.recharges.length, texte: (s) => `${s} recharges` }
+];
+// Texte de chaque palier, retrouvé par sa clé « eco:500 » (sert au message après une saisie).
+const TEXTE_JALONS = Object.fromEntries(JALONS.flatMap((j) => j.seuils.map((s) => [j.cle + ':' + s, j.texte(s)])));
+
+// Ensemble des paliers déjà franchis, ex. {'eco:100', 'kwh:250'}.
+function jalonsAtteints() {
+  const c = calculer();
+  return new Set(JALONS.flatMap((j) => j.seuils.filter((s) => j.valeur(c) >= s).map((s) => j.cle + ':' + s)));
+}
+
+// Le palier le plus proche d'être atteint (en proportion du chemin entre le palier précédent et le suivant).
+function prochainJalon() {
+  const c = calculer();
+  let meilleur = null;
+  JALONS.forEach((j) => {
+    const v = Math.max(0, nombre(j.valeur(c)));
+    const suivant = j.seuils.find((s) => v < s);
+    if (suivant === undefined) return;                       // tous les paliers franchis
+    const precedent = [...j.seuils].reverse().find((s) => v >= s) || 0;
+    const part = (v - precedent) / (suivant - precedent);
+    if (!meilleur || part > meilleur.part) meilleur = { j, v, suivant, part };
+  });
+  return meilleur;
+}
+
+// Lundi (AAAA-MM-JJ) de la semaine d'une date, en heure locale.
+function lundiDe(date) {
+  const x = new Date(date + 'T12:00:00');
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+
+// Série : nombre de semaines consécutives avec au moins un relevé. La semaine en cours ne casse pas la série tant qu'elle n'est pas finie.
+function serieReleves() {
+  const semaines = new Set(donnees.releves.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date || '')).map((r) => lundiDe(r.date)));
+  if (!semaines.size) return { n: 0, cetteSemaine: false };
+  const cetteSemaine = semaines.has(lundiDe(aujourdhui()));
+  let courant = new Date(lundiDe(aujourdhui()) + 'T12:00:00');
+  if (!cetteSemaine) courant.setDate(courant.getDate() - 7);
+  let n = 0;
+  for (;;) {
+    const cle = `${courant.getFullYear()}-${String(courant.getMonth() + 1).padStart(2, '0')}-${String(courant.getDate()).padStart(2, '0')}`;
+    if (!semaines.has(cle)) break;
+    n++;
+    courant.setDate(courant.getDate() - 7);
+  }
+  return { n, cetteSemaine };
+}
+
+function afficherJalons() {
+  const p = prochainJalon();
+  const serie = serieReleves();
+  const carte = $('#carte-jalons');
+  carte.hidden = !p && !serie.n;
+  if (carte.hidden) return;
+  if (p) {
+    const reste = p.suivant - p.v;
+    $('#jalon-texte').textContent = `${p.j.texte(p.suivant)} : encore ${p.j.cle === 'eco' ? fmtEuro.format(Math.ceil(reste)) : fmtNombre.format(Math.ceil(reste))}`;
+    $('#jalon-jauge').style.width = Math.round(p.part * 100) + '%';
+    $('#jalon-jauge-zone').setAttribute('aria-valuenow', Math.round(p.part * 100));
+  } else {
+    $('#jalon-texte').textContent = 'Tous les paliers sont franchis';
+    $('#jalon-jauge').style.width = '100%';
+  }
+  $('#jalon-jauge-zone').hidden = !p;
+  $('#jalon-serie').textContent = serie.n
+    ? `Série : ${pluriel(serie.n, 'semaine')} de relevés d’affilée` + (serie.cetteSemaine ? '' : ' · relevé de cette semaine à faire')
+    : '';
+}
+
 function afficherAccueil() {
   const c = calculer();
   const v = donnees.vehicule;
@@ -217,6 +294,8 @@ function afficherAccueil() {
   const jAchat = v.dateAchat ? Math.floor((Date.now() - new Date(v.dateAchat + 'T12:00:00').getTime()) / 864e5) : 0;
   $('#kpi-economie-recit').textContent = aDesDonnees && jAchat >= 14 && c.economie > 0
     ? `Soit environ ${fmtEuro2.format(c.economie / jAchat)} de gagnés chaque jour (estimation)` : '';
+
+  afficherJalons();
 
   // Bandeau discret : dernière recharge
   const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
@@ -259,7 +338,7 @@ let filtreHistorique = 'recharges';
 
 // Une ligne de liste : toute la zone est un bouton « modifier », le ✕ supprime.
 function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone = '') {
-  return el('li', { class: 'ligne' }, [
+  const li = el('li', { class: 'ligne' }, [
     // <span> et non <div> : un bouton ne doit contenir que des éléments « en ligne » (règle HTML)
     el('button', { class: 'ligne-zone', 'aria-label': 'Modifier : ' + titre + ', ' + sous, onclick: onModifier }, [
       el('span', { class: 'ligne-icone ' + classeIcone, 'aria-hidden': 'true' }, icone),
@@ -268,6 +347,35 @@ function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone
     ]),
     el('button', { class: 'bouton bouton-danger', 'aria-label': 'Supprimer : ' + titre, onclick: onSupprimer }, '✕')
   ]);
+  brancherBalayage(li, onSupprimer);
+  return li;
+}
+
+// v2.4 — Balayage vers la gauche sur une ligne = supprimer (le geste iOS habituel). Au-delà de 90 px, on lâche : la fenêtre
+// de confirmation habituelle s'ouvre, donc rien n'est supprimé sans validation. Le ✕ reste pour la souris.
+function brancherBalayage(li, onSupprimer) {
+  let x0 = null, y0 = 0, dx = 0, vertical = false;
+  const remettre = () => { li.style.transition = 'transform .2s'; li.style.transform = ''; li.classList.remove('balayage-actif', 'balayage-pret'); };
+  li.addEventListener('touchstart', (e) => {
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; vertical = false; li.style.transition = 'none';
+  }, { passive: true });
+  li.addEventListener('touchmove', (e) => {
+    if (x0 === null || vertical) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (Math.abs(my) > Math.abs(mx) && Math.abs(my) > 8) { vertical = true; remettre(); return; }   // l'utilisateur fait défiler la page
+    dx = Math.min(0, mx);
+    li.style.transform = `translateX(${Math.max(dx, -130)}px)`;
+    li.classList.toggle('balayage-actif', dx < -20);
+    li.classList.toggle('balayage-pret', dx < -90);
+  }, { passive: true });
+  li.addEventListener('touchend', () => {
+    if (x0 === null) return;
+    const pret = dx < -90;
+    x0 = null;
+    remettre();
+    if (pret) onSupprimer();
+  });
+  li.addEventListener('touchcancel', () => { x0 = null; remettre(); });
 }
 
 async function supprimer(liste, id, description) {
@@ -660,8 +768,8 @@ async function enregistrerVente(e) {
   });
   if (!ok) return;
   donnees.vehicule.revente = vente;
+  if (!enregistrerEtAfficher()) return;      // v2.4 : en cas d'échec (stockage plein) la fenêtre reste ouverte, rien à retaper
   e.target.closest('dialog').close();
-  if (!enregistrerEtAfficher()) return;
   notifier('C’est fait : vente enregistrée');
 }
 
@@ -756,8 +864,8 @@ async function enregistrerTarif(e) {
   donnees.tarifs[type] = idModif
     ? donnees.tarifs[type].map((x) => (x.id === idModif ? tarif : x))
     : donnees.tarifs[type].concat(tarif);
-  form.closest('dialog').close();
   if (!enregistrerEtAfficher()) return;
+  form.closest('dialog').close();
   notifier(idModif ? 'C’est fait : tarif modifié' : 'C’est fait : tarif ajouté');
 }
 
@@ -906,6 +1014,7 @@ function ouvrir(id, element = null) {
       const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
       if (derniere) form.elements.type.value = typeDe(derniere);
     }
+    remplirLieuxConnus();
     majFormRecharge();
   }
   dlg.showModal();
@@ -958,10 +1067,13 @@ async function enregistrerFormulaire(e, construire) {
   }
   // Le mois de la saisie s'ouvre, pour qu'elle reste visible (même si sa date a changé de mois).
   if (/^\d{4}-\d{2}/.test(objet.date || '')) moisOuverts[liste + ':' + objet.date.slice(0, 7)] = true;
+  const jalonsAvant = jalonsAtteints();
+  if (!enregistrerEtAfficher()) return;      // v2.4 : échec (stockage plein) = la fenêtre reste ouverte avec ta saisie
   form.closest('dialog').close();
-  if (!enregistrerEtAfficher()) return;
   const compare = !idModif && liste === 'recharges' ? comparaisonDiesel(objet) : '';
-  notifier(idModif ? 'C’est fait : modification enregistrée' : compare ? 'C’est fait : ' + compare : 'C’est fait : ajout enregistré', compare ? 5000 : 2500);
+  const nouveauxJalons = [...jalonsAtteints()].filter((k) => !jalonsAvant.has(k)).map((k) => TEXTE_JALONS[k]);
+  const suite = nouveauxJalons.length ? ' · Jalon atteint : ' + nouveauxJalons.join(', ') : '';
+  notifier((idModif ? 'C’est fait : modification enregistrée' : compare ? 'C’est fait : ' + compare : 'C’est fait : ajout enregistré') + suite, compare || suite ? 5500 : 2500);
 }
 
 // v2.3 (audit UX) — Le moment le plus gratifiant : juste après la saisie, on compare CE plein à un plein de diesel.
@@ -975,6 +1087,30 @@ function comparaisonDiesel(r) {
   const cout = coutRecharge({ ...r, type: r.type || 'borne' });
   if (!(diesel > 0) || !(cout >= 0) || cout >= diesel) return '';   // pas de comparaison flatteuse… ni trompeuse
   return `recharge enregistrée · ${fmtEuro2.format(cout)} au lieu d’environ ${fmtEuro2.format(diesel)} en diesel (estimation)`;
+}
+
+// v2.4 — Menu du bouton « + » : on ferme le menu PUIS on ouvre le formulaire choisi.
+function brancherMenuAjout() {
+  $('#btn-ajout').addEventListener('click', () => $('#dialog-ajout').showModal());
+  document.querySelectorAll('[data-ajout]').forEach((b) => b.addEventListener('click', () => {
+    $('#dialog-ajout').close();
+    ouvrir(b.dataset.ajout);
+  }));
+}
+
+// v2.4 — Toucher un champ chiffré en sélectionne le contenu : on tape directement par-dessus l'ancienne valeur.
+// setTimeout : Safari iPhone ne garde la sélection que si elle est faite juste APRÈS le focus.
+document.addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (t.matches && t.matches('input[type=number], input[inputmode=decimal], input[inputmode=numeric]')) setTimeout(() => t.select(), 0);
+});
+
+// v2.4 — Liste de suggestions du champ « Lieu ou note » : les notes saisies au moins 2 fois (les 8 plus fréquentes).
+function remplirLieuxConnus() {
+  const n = {};
+  donnees.recharges.forEach((r) => { if (r.note) n[r.note] = (n[r.note] || 0) + 1; });
+  const frequents = Object.entries(n).filter(([, k]) => k >= 2).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([note]) => note);
+  $('#lieux-connus').replaceChildren(...frequents.map((note) => el('option', { value: note })));
 }
 
 function brancherFormulaires() {
@@ -1228,8 +1364,8 @@ async function enregistrerParametre(e) {
   });
   if (!ok) return;
   donnees[p.objet][cle] = valeur;
-  form.closest('dialog').close();
   if (!enregistrerEtAfficher()) return;
+  form.closest('dialog').close();
   notifier('C’est fait : ' + p.libelle.toLowerCase() + ' enregistré');
 }
 
@@ -1252,6 +1388,7 @@ function naviguer() {
 window.addEventListener('hashchange', naviguer);
 $('#version-appli').textContent = VERSION_APPLI;
 brancherFormulaires();
+brancherMenuAjout();
 brancherReglages();
 toutAfficher();
 naviguer();
