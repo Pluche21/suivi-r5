@@ -277,7 +277,7 @@ dialog label.case input { width: 22px; min-height: 22px; height: 22px; accent-co
 @media (prefers-color-scheme: light) { .chevron { color: #8A6400; } }
 .retour { color: var(--accent); text-decoration: none; font-size: 15px; min-height: 44px; display: inline-flex; align-items: center; align-self: flex-start; }
 @media (prefers-color-scheme: light) { .retour { color: #8A6400; } }
-@media (max-width: 760px) { #ecran-detail .retour { padding-top: calc(8px + env(safe-area-inset-top)); } #ecran-detail h1 { margin-top: -8px; } }
+@media (max-width: 760px) { .ecran > .retour { padding-top: calc(8px + env(safe-area-inset-top)); } .ecran > .retour + h1 { margin-top: -8px; } }
 
 .lignes-cout { margin: 0; }
 .lignes-cout .poste { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--bordure); font-size: 16px; }
@@ -443,3 +443,73 @@ button.parametre:hover { background: var(--surface-2); }
 .pastille-info { background: color-mix(in srgb, var(--vert) 16%, transparent); color: var(--vert); }
 .pastille-neutre { background: var(--surface-2); color: var(--texte-2); }
 .pastille-action { background: var(--accent); color: var(--accent-texte); cursor: pointer; min-height: 32px; }
+
+
+/* ---------- v2.5 : Réglages en liste groupée, étiquettes de statut, saisie de recharge, message « Annuler » ---------- */
+
+/* Carte d'état de la sauvegarde (haut de Réglages) et lignes du menu : même gabarit icône + texte + valeur + chevron */
+.carte-etat { display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; padding: 14px 16px; }
+.carte-etat:hover { background: var(--surface-2); }
+.carte-etat .ligne-icone { width: 44px; height: 44px; font-size: 20px; }
+.groupe { font-size: 13px; font-weight: 600; color: var(--texte-2); text-transform: uppercase; letter-spacing: .06em; margin: 8px 6px -6px; }
+.menu-reglages { list-style: none; margin: 0; padding: 4px 16px; background: var(--surface); border: 1px solid var(--bordure); border-radius: var(--rayon); }
+.menu-reglages li { border-bottom: 1px solid var(--bordure); }
+.menu-reglages li:last-child { border-bottom: 0; }
+.rang { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 8px 0; background: none; border: 0; color: inherit; font: 16px var(--police); text-align: left; text-decoration: none; cursor: pointer; }
+a.rang:hover, button.rang:hover, label.rang:hover { background: var(--surface-2); }
+.ic-jaune { color: var(--serie-borne); background: color-mix(in srgb, var(--serie-borne) 18%, transparent); }
+.ic-bleu { color: var(--serie-maison); background: color-mix(in srgb, var(--serie-maison) 18%, transparent); }
+.ic-violet { color: var(--serie-route); background: color-mix(in srgb, var(--serie-route) 18%, transparent); }
+.ic-vert { color: var(--vert); background: color-mix(in srgb, var(--vert) 16%, transparent); }
+.menu-reglages .parametre-valeur { color: var(--texte-2); font-size: 15px; }
+@media (prefers-color-scheme: light) { .parametre-chevron { color: #8A6400; } }
+
+/* Étiquette de statut sur une ligne de liste (type de recharge, financement) */
+.statut { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; white-space: nowrap; flex-shrink: 0; }
+.statut-borne { color: var(--serie-borne); background: color-mix(in srgb, var(--serie-borne) 18%, transparent); }
+.statut-maison { color: var(--serie-maison); background: color-mix(in srgb, var(--serie-maison) 18%, transparent); }
+.statut-route { color: var(--serie-route); background: color-mix(in srgb, var(--serie-route) 18%, transparent); }
+.statut-neutre { color: var(--texte-2); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .statut-borne { color: #7A5A00; } }
+
+/* Accueil : titre de section + dernières recharges (sans le ✕ : on supprime depuis l'écran Recharges ou par balayage) */
+.titre-sec { display: flex; justify-content: space-between; align-items: baseline; margin: 6px 4px -4px; }
+.titre-sec h2 { margin: 0; }
+.titre-sec a { color: var(--accent); text-decoration: none; font-size: 14px; }
+@media (prefers-color-scheme: light) { .titre-sec a { color: #8A6400; } }
+.liste-accueil .bouton-danger { display: none; }
+/* Ligne de sauvegarde : un point vert quand tout va bien, jaune quand elle est en retard */
+.bandeau-alerte::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--vert); flex-shrink: 0; margin-right: -4px; }
+.bandeau-alerte.en-retard::before { background: var(--accent); }
+.bandeau-alerte span { flex: 1; }
+.bandeau-alerte:not(.en-retard) .bouton { color: var(--texte-2); font-weight: 500; }
+
+/* Saisie de recharge : type en grands boutons, raccourcis, champs facultatifs repliés */
+.champ-type-grand label { flex-direction: column; min-height: 64px; gap: 2px; font-weight: 600; }
+.champ-type-grand .type-ic { font-size: 20px; line-height: 1; }
+.champ-type-grand input { position: absolute; opacity: 0; pointer-events: none; }   /* le rond du bouton radio est masqué : tout le bouton se touche */
+.champ-type-grand label { position: relative; }
+.champ-type-grand label:has(input[value=borne]) .type-ic { color: var(--serie-borne); }
+.champ-type-grand label:has(input[value=maison]) .type-ic { color: var(--serie-maison); }
+.champ-type-grand label:has(input[value=route]) .type-ic { color: var(--serie-route); }
+.champ-type-grand label:has(input:focus-visible) { outline: 2px solid var(--texte); }
+.raccourcis { display: flex; flex-wrap: wrap; gap: 8px; }
+.puce { font: 600 13px var(--police); min-height: 36px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--surface-2); color: var(--texte); cursor: pointer; }
+.puce.actif { outline: 2px solid var(--accent); }
+.puce-accent { background: var(--accent-doux); color: var(--accent); }
+@media (prefers-color-scheme: light) { .puce-accent { color: #7A5A00; } }
+.puce[hidden] { display: none; }
+.apercu-cout { margin: 0; min-height: 1.3em; color: var(--texte); }
+.plus-details > summary { cursor: pointer; font-size: 14px; color: var(--texte-2); min-height: 44px; display: flex; align-items: center; }
+.plus-champs { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
+.alerte-douce { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--accent-doux); color: var(--texte); }
+.alerte-douce[hidden] { display: none; }
+
+/* Message « C'est fait » avec bouton « Annuler » */
+.toast { display: flex; align-items: center; gap: 14px; }
+.toast-annuler { font: 700 15px var(--police); background: rgba(0, 0, 0, .14); color: inherit; border: 0; border-radius: 14px; min-height: 36px; padding: 0 14px; cursor: pointer; }
+.plus-details > summary { list-style: none; }
+.plus-details > summary::-webkit-details-marker { display: none; }
+.plus-details > summary::before { content: '›'; display: inline-block; width: 1em; color: var(--accent); font-size: 20px; transition: transform .15s; }
+.plus-details[open] > summary::before { transform: rotate(90deg); }
+.toast span { text-align: left; }

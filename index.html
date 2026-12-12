@@ -82,6 +82,7 @@
 
       <!-- v2.3 (audit UX) : rappel de sauvegarde ramené sur UNE ligne et placé SOUS les actions : la 1re chose vue est la bonne nouvelle (l'économie), pas une alerte -->
       <div class="bandeau bandeau-alerte" id="bandeau-sauvegarde" role="status" hidden>
+        <!-- v2.5 : toujours visible (discret) ; jaune seulement quand la sauvegarde est en retard -->
         <span id="bandeau-sauvegarde-texte"></span>
         <button class="bouton petit" data-action="sauvegarder">Sauvegarder</button>
       </div>
@@ -94,7 +95,12 @@
         <div class="detail" id="jalon-serie"></div>
       </div>
 
-      <p class="bandeau" id="bandeau-info"></p>
+      <!-- v2.5 : les 3 dernières recharges (remplace la phrase « Dernière recharge : … ») -->
+      <div class="titre-sec" id="titre-dernieres" hidden>
+        <h2>Dernières recharges</h2>
+        <a href="#recharges" id="lien-tout-voir">Tout voir</a>
+      </div>
+      <ul class="liste liste-accueil" id="liste-accueil"></ul>
     </section>
 
     <!-- ============ ÉCRAN DÉTAIL DU COÛT (ouvert depuis la carte « Coût total ») ============ -->
@@ -223,27 +229,75 @@
       <ul class="liste" id="liste-depenses"></ul>
     </section>
 
-    <!-- ============ ÉCRAN RÉGLAGES ============ -->
+    <!-- ============ ÉCRAN RÉGLAGES (v2.5 : liste groupée) ============
+         Cet écran n'est plus qu'un MENU : chaque ligne ouvre un écran dédié (ci-dessous) où se trouvent
+         les explications. Les écrans « reglages-xxx » gardent l'onglet Réglages allumé (voir naviguer() dans app.js). -->
     <section id="ecran-reglages" class="ecran" hidden>
       <h1>Réglages</h1>
 
+      <a class="carte carte-etat" href="#reglages-sauvegarde">
+        <span class="ligne-icone ic-jaune" aria-hidden="true">⬇︎</span>
+        <span class="ligne-corps"><span class="ligne-titre">Sauvegarder mes données</span><span class="ligne-sous" id="etat-sauvegarde"></span></span>
+        <span class="parametre-chevron" aria-hidden="true">›</span>
+      </a>
+
+      <h2 class="groupe">Mes données</h2>
+      <ul class="menu-reglages">
+        <!-- Pas d'attribut accept : sur iPhone il peut griser les fichiers .json. Le contenu est vérifié après lecture. -->
+        <li><label class="rang"><span class="ligne-icone ic-bleu" aria-hidden="true">↻</span>
+          <span class="ligne-corps"><span class="ligne-titre">Restaurer une sauvegarde</span></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span><input type="file" id="input-import" hidden></label></li>
+        <li><a class="rang" href="#reglages-vehicule"><span class="ligne-icone ic-jaune" aria-hidden="true">🔋︎</span>
+          <span class="ligne-corps"><span class="ligne-titre">Véhicule</span></span><span class="parametre-valeur" id="val-vehicule"></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></a></li>
+        <li><a class="rang" href="#reglages-tarifs"><span class="ligne-icone ic-vert" aria-hidden="true">€</span>
+          <span class="ligne-corps"><span class="ligne-titre">Tarifs</span></span><span class="parametre-valeur" id="val-tarifs"></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></a></li>
+        <li><a class="rang" href="#reglages-calcul"><span class="ligne-icone" aria-hidden="true">∑</span>
+          <span class="ligne-corps"><span class="ligne-titre">Calcul</span><span class="ligne-sous" id="val-calcul"></span></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></a></li>
+        <li><a class="rang" href="#revente"><span class="ligne-icone ic-vert" aria-hidden="true">↗</span>
+          <span class="ligne-corps"><span class="ligne-titre">Bilan de revente</span><span class="ligne-sous" id="info-revente"></span></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></a></li>
+      </ul>
+
+      <h2 class="groupe">Apparence</h2>
+      <ul class="menu-reglages">
+        <li><a class="rang" href="#reglages-photo"><span class="ligne-icone ic-violet" aria-hidden="true">▣</span>
+          <span class="ligne-corps"><span class="ligne-titre">Photo d’accueil</span></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></a></li>
+        <li><button type="button" class="rang" id="btn-rappel"><span class="ligne-icone" aria-hidden="true">◷</span>
+          <span class="ligne-corps"><span class="ligne-titre">Rappel de sauvegarde</span></span><span class="parametre-valeur" id="val-rappel"></span>
+          <span class="parametre-chevron" aria-hidden="true">›</span></button></li>
+      </ul>
+
+      <h2 class="groupe">À propos</h2>
+      <ul class="menu-reglages">
+        <li><div class="rang"><span class="ligne-icone" aria-hidden="true">ⓘ</span>
+          <span class="ligne-corps"><span class="ligne-titre">Version</span></span><span class="parametre-valeur" id="val-version"></span></div></li>
+        <li><div class="rang"><span class="ligne-icone" aria-hidden="true">⛨</span>
+          <span class="ligne-corps"><span class="ligne-titre">Stockage</span><span class="ligne-sous" id="val-stockage">Données sur cet appareil</span></span></div></li>
+      </ul>
+    </section>
+
+    <section id="ecran-reglages-sauvegarde" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Sauvegarde</h1>
       <div class="carte bloc">
-        <h2>Sauvegarde</h2>
         <p class="detail" id="info-export"></p>
         <div class="actions-ligne">
           <button class="bouton bouton-principal" data-action="sauvegarder">Sauvegarder</button>
-          <!-- Pas d'attribut accept : sur iPhone il peut griser les fichiers .json. Le contenu est vérifié après lecture. -->
-          <label class="bouton">Restaurer une sauvegarde
-            <input type="file" id="input-import" hidden>
-          </label>
         </div>
-        <p class="detail">Sur iPhone, « Sauvegarder » ouvre la feuille de partage : choisis « Enregistrer dans Fichiers », puis ton dossier iCloud Drive. La restauration remplace toutes les données de cet appareil, après confirmation.</p>
+        <p class="detail">Sur iPhone, « Sauvegarder » ouvre la feuille de partage : choisis « Enregistrer dans Fichiers », puis ton dossier iCloud Drive. Pour restaurer, utilise « Restaurer une sauvegarde » dans Réglages : elle remplace toutes les données de cet appareil, après confirmation.</p>
         <ul class="parametres" id="resume-sauvegarde"></ul>
         <p class="detail" id="info-persistance"></p>
       </div>
+    </section>
 
+    <section id="ecran-reglages-photo" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Photo d’accueil</h1>
       <div class="carte bloc">
-        <h2>Photo de l'accueil</h2>
         <p class="detail">Elle reste sur cet appareil : elle n'est jamais exportée ni envoyée en ligne.</p>
         <div class="actions-ligne">
           <label class="bouton">Choisir une photo
@@ -258,23 +312,21 @@
           <div class="hero hero-apercu" id="hero-apercu" aria-hidden="true"></div>
         </div>
       </div>
+    </section>
 
+    <section id="ecran-reglages-vehicule" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Véhicule</h1>
       <div class="carte bloc">
-        <h2>Véhicule</h2>
         <p class="detail">Touche une ligne pour la modifier.</p>
         <ul class="parametres" id="resume-vehicule"></ul>
       </div>
+    </section>
 
+    <section id="ecran-reglages-tarifs" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Tarifs</h1>
       <div class="carte bloc">
-        <h2>Revente</h2>
-        <p class="detail" id="info-revente"></p>
-        <div class="actions-ligne">
-          <a class="bouton" href="#revente">Ouvrir le bilan de revente</a>
-        </div>
-      </div>
-
-      <div class="carte bloc">
-        <h2>Tarifs</h2>
         <div class="filtres" role="tablist" aria-label="Type de tarif">
           <button class="filtre-tarif filtre actif" data-tarif="maison" role="tab">Maison</button>
           <button class="filtre-tarif filtre" data-tarif="borne" role="tab">Borne</button>
@@ -287,9 +339,12 @@
         </div>
         <p class="detail">Un tarif s'applique à partir de sa date ; les saisies plus anciennes gardent l'ancien tarif.</p>
       </div>
+    </section>
 
+    <section id="ecran-reglages-calcul" class="ecran" hidden>
+      <a class="retour" href="#reglages">‹ Réglages</a>
+      <h1>Calcul</h1>
       <div class="carte bloc">
-        <h2>Calcul</h2>
         <p class="detail">Touche une ligne pour la modifier.</p>
         <ul class="parametres" id="resume-calcul"></ul>
       </div>
@@ -320,19 +375,32 @@
 <dialog id="dialog-recharge">
   <form method="dialog" id="form-recharge">
     <h2 data-titre-ajout="Nouvelle recharge" data-titre-modif="Modifier la recharge">Nouvelle recharge</h2>
-    <div class="champ-type" role="radiogroup" aria-label="Type de recharge">
-      <label><input type="radio" name="type" value="borne" checked required> Travail</label>
-      <label><input type="radio" name="type" value="maison"> Maison</label>
-      <label><input type="radio" name="type" value="route"> Route</label>
+    <!-- v2.5 : le type en grands boutons (un seul toucher). Ce sont toujours des boutons radio : le HTML s'occupe du choix. -->
+    <div class="champ-type champ-type-grand" role="radiogroup" aria-label="Type de recharge">
+      <label><input type="radio" name="type" value="borne" checked required><span class="type-ic" aria-hidden="true">⚡︎</span>Travail</label>
+      <label><input type="radio" name="type" value="maison"><span class="type-ic" aria-hidden="true">⌂</span>Maison</label>
+      <label><input type="radio" name="type" value="route"><span class="type-ic" aria-hidden="true">➜</span>Route</label>
+    </div>
+    <label>Énergie (kWh) <input type="number" name="kwh" step="any" min="0" inputmode="decimal" required></label>
+    <!-- v2.5 : raccourcis. Ils remplissent simplement les champs ci-dessous (date, kWh). -->
+    <div class="raccourcis" id="raccourcis-recharge">
+      <button type="button" class="puce" data-jour="0">Aujourd’hui</button>
+      <button type="button" class="puce" data-jour="-1">Hier</button>
+      <button type="button" class="puce puce-accent" id="btn-meme-kwh" hidden></button>
     </div>
     <label>Date <input type="date" name="date" required></label>
-    <label>Énergie (kWh) <input type="number" name="kwh" step="any" min="0" inputmode="decimal" required></label>
-    <label>Kilométrage au compteur <input type="number" name="km" step="any" min="0" inputmode="numeric"></label>
-    <label>Coût (€) <input type="number" name="cout" step="any" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
     <!-- v2.2 (retour n°27) : l'arrondi dépend de la borne utilisée, on le choisit à chaque recharge borne -->
     <label class="case" id="champ-arrondi-recharge"><input type="checkbox" name="arrondi"> Cette borne facture chaque kWh entamé (11,02 kWh = 12 kWh payés)</label>
-    <label>Lieu ou note (facultatif) <input type="text" name="note" maxlength="80" list="lieux-connus" placeholder="ex. aire d'autoroute, n° de borne"><datalist id="lieux-connus"></datalist></label>
-    <p class="detail" id="apercu-cout"></p>
+    <p class="detail apercu-cout" id="apercu-cout"></p>
+    <!-- v2.5 : champs facultatifs repliés. S'ouvre tout seul pour une recharge « Route » (le coût y est obligatoire) ou une modification qui les utilise. -->
+    <details class="plus-details" id="plus-details">
+      <summary>Plus de détails (km, coût, lieu ou note)</summary>
+      <div class="plus-champs">
+        <label>Kilométrage au compteur <input type="number" name="km" step="any" min="0" inputmode="numeric"></label>
+        <label>Coût (€) <input type="number" name="cout" step="any" min="0" inputmode="decimal" placeholder="calculé automatiquement"></label>
+        <label>Lieu ou note (facultatif) <input type="text" name="note" maxlength="80" list="lieux-connus" placeholder="ex. aire d'autoroute, n° de borne"><datalist id="lieux-connus"></datalist></label>
+      </div>
+    </details>
     <div class="actions-dialog">
       <button type="button" class="bouton" data-fermer>Annuler</button>
       <button type="submit" class="bouton bouton-principal" value="ok">Enregistrer</button>
@@ -366,6 +434,7 @@
         <option>Pièce</option><option>Financement</option><option>Autre</option>
       </select>
     </label>
+    <p class="detail alerte-douce" id="aide-carte-grise" hidden></p>
     <label>Description <input type="text" name="description" maxlength="80"></label>
     <label>Montant TTC (€) <input type="number" name="montant" step="any" min="0" inputmode="decimal" required></label>
     <div class="actions-dialog">
