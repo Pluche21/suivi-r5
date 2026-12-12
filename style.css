@@ -245,7 +245,7 @@ dialog label.case input { width: 22px; min-height: 22px; height: 22px; accent-co
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 100;
   bottom: calc(24px + env(safe-area-inset-bottom));
   background: var(--accent); color: var(--accent-texte); font-weight: 600; font-size: 15px;
-  padding: 12px 20px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.35);
+  padding: 12px 20px; border-radius: 22px; box-shadow: 0 8px 24px rgba(0,0,0,.35); width: max-content; max-width: calc(100vw - 32px); text-align: center;
   animation: apparition .2s ease-out;
 }
 .toast[hidden] { display: none; }
@@ -353,10 +353,9 @@ button.parametre:hover { background: var(--surface-2); }
 
 /* ---------- v2.2 : rappel de sauvegarde, lieux de recharge ---------- */
 
-/* Bandeau « pense à sauvegarder » : bien visible (bordure jaune), bouton à droite sur Mac, dessous sur iPhone */
-.bandeau-alerte { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  border: 1px solid var(--accent); font-weight: 600; }
-@media (max-width: 760px) { .bandeau-alerte .bouton { width: 100%; } }
+/* Bandeau « pense à sauvegarder » (v2.3) : une seule ligne, discret, sous les boutons d'action. Texte à gauche, petit bouton à droite, même sur iPhone. */
+.bandeau-alerte { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px;
+  border: 1px solid var(--accent-doux); font-size: 13px; }
 
 /* Gros chiffre sans couleur « économie » (le vert est réservé aux gains) */
 .valeur-neutre { color: var(--texte); }
@@ -371,3 +370,15 @@ button.parametre:hover { background: var(--surface-2); }
 .tableau-lieux tr:last-child td { border-bottom: 0; }
 .tableau-lieux tfoot td { font-weight: 700; border-top: 1px solid var(--bordure); }
 @media (max-width: 400px) { .tableau-lieux { font-size: 13px; } }
+
+/* ---------- v2.3 (audit UX) ---------- */
+/* Icône des lignes de recharge : couleur du type, la même que dans les graphiques (Travail jaune, Maison bleu, Route violet) */
+.ligne-icone-borne  { color: var(--serie-borne);  background: color-mix(in srgb, var(--serie-borne) 18%, transparent); }
+.ligne-icone-maison { color: var(--serie-maison); background: color-mix(in srgb, var(--serie-maison) 18%, transparent); }
+.ligne-icone-route  { color: var(--serie-route);  background: color-mix(in srgb, var(--serie-route) 18%, transparent); }
+/* Phrase sous le chiffre héros */
+.detail-recit { margin-top: 2px; }
+/* Unité collée au nombre (ex. 15,8 kWh/100 km) */
+.unite { font-size: .55em; font-weight: 500; color: var(--texte-2); }
+/* iPhone : photo d'accueil moins haute pour remonter le chiffre d'économie */
+@media (max-width: 760px) { #hero { height: 220px; } }

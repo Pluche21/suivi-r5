@@ -48,17 +48,12 @@
         </div>
       </div>
 
-      <!-- v2.2 (retour n°22) : rappel de sauvegarde, placé en haut pour être vu dès l'ouverture, visible quand la dernière date de plus de N jours -->
-      <div class="bandeau bandeau-alerte" id="bandeau-sauvegarde" role="status" hidden>
-        <span id="bandeau-sauvegarde-texte"></span>
-        <button class="bouton bouton-principal petit" data-action="sauvegarder">Sauvegarder maintenant</button>
-      </div>
-
       <div class="grille-accueil">
         <div class="carte carte-heros">
           <div class="libelle">Économisé par rapport au diesel</div>
           <div class="valeur-heros num" id="kpi-economie">—</div>
           <div class="detail" id="kpi-economie-detail"></div>
+          <div class="detail detail-recit" id="kpi-economie-recit"></div>
         </div>
         <a class="carte carte-lien" href="#detail" aria-label="Coût total : voir le détail">
           <div class="libelle">Coût total</div>
@@ -78,6 +73,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Ajouter une recharge</button>
         <button class="bouton" data-ouvrir="dialog-releve">Relevé du lundi</button>
         <button class="bouton" data-ouvrir="dialog-depense">Dépense</button>
+      </div>
+
+      <!-- v2.3 (audit UX) : rappel de sauvegarde ramené sur UNE ligne et placé SOUS les actions : la 1re chose vue est la bonne nouvelle (l'économie), pas une alerte -->
+      <div class="bandeau bandeau-alerte" id="bandeau-sauvegarde" role="status" hidden>
+        <span id="bandeau-sauvegarde-texte"></span>
+        <button class="bouton petit" data-action="sauvegarder">Sauvegarder</button>
       </div>
 
       <p class="bandeau" id="bandeau-info"></p>
@@ -128,13 +129,6 @@
     <section id="ecran-stats" class="ecran" hidden>
       <h1>Statistiques</h1>
 
-      <!-- v2.2 (retour n°19) : ce que l'électricité a coûté au total depuis l'achat -->
-      <div class="carte">
-        <div class="libelle">Énergie depuis l'achat</div>
-        <div class="valeur-heros valeur-neutre num" id="stats-energie-total">—</div>
-        <div class="detail" id="stats-energie-total-detail"></div>
-      </div>
-
       <div class="carte">
         <div class="libelle">Économisé depuis l'achat</div>
         <div class="valeur-heros num" id="stats-economie">—</div>
@@ -147,9 +141,16 @@
         </div>
       </div>
 
+      <!-- v2.2 (retour n°19) : ce que l'électricité a coûté au total depuis l'achat -->
+      <div class="carte">
+        <div class="libelle">Énergie depuis l'achat</div>
+        <div class="valeur-heros valeur-neutre num" id="stats-energie-total">—</div>
+        <div class="detail" id="stats-energie-total-detail"></div>
+      </div>
+
       <div class="grille-kpi">
         <div class="carte"><div class="libelle">Surcoût maison</div><div class="valeur num" id="stats-surcout">—</div><div class="detail" id="stats-surcout-detail">par mois, sur la facture d'électricité</div></div>
-        <div class="carte"><div class="libelle">Conso moyenne</div><div class="valeur num" id="stats-conso">—</div><div class="detail">kWh/100 km</div></div>
+        <div class="carte"><div class="libelle">Conso moyenne</div><div class="valeur num"><span id="stats-conso">—</span> <span class="unite">kWh/100 km</span></div><div class="detail">depuis l'achat</div></div>
         <div class="carte"><div class="libelle">Km par semaine</div><div class="valeur num" id="stats-km-semaine">—</div><div class="detail" id="stats-km-semaine-detail">moyenne des relevés</div></div>
         <div class="carte"><div class="libelle">Prix moyen du kWh</div><div class="valeur num" id="stats-prix-kwh">—</div><div class="detail" id="stats-prix-kwh-detail"></div></div>
       </div>
