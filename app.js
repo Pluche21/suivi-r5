@@ -264,7 +264,8 @@ function afficherPastilles(aDesDonnees) {
     zone.append(el('span', { class: 'pastille-info' + (gain < 0 ? ' pastille-neutre' : '') }, `${gain < 0 ? '−' : '+'}${fmtEuro.format(Math.abs(gain))} ce mois-ci`));
   }
   const serie = serieReleves();
-  if (serie.n && !serie.cetteSemaine) {
+  // v2.5 (revue) : on rappelle le relevé dès qu'il en existe un et que celui de la semaine manque, même si la série a été interrompue.
+  if (donnees.releves.length && !serie.cetteSemaine) {
     zone.append(el('button', { type: 'button', class: 'pastille-action', onclick: () => ouvrir('dialog-releve') }, 'Relevé de la semaine ›'));
   }
 }
