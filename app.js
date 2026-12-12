@@ -15,7 +15,7 @@
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.2';
+const VERSION_APPLI = '2.3';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -213,6 +213,11 @@ function afficherAccueil() {
   $('#kpi-cout-100').textContent = c.kmParcourus ? euroOuTiret(c.cout100) : '—';
   $('#kpi-km').textContent = c.kmParcourus ? `sur ${fmtNombre.format(c.kmParcourus)} km parcourus` : '';
 
+  // v2.3 (audit UX) : une phrase qui raconte le chiffre. Gain moyen par jour, seulement après 14 jours (avant, la moyenne n'a pas de sens).
+  const jAchat = v.dateAchat ? Math.floor((Date.now() - new Date(v.dateAchat + 'T12:00:00').getTime()) / 864e5) : 0;
+  $('#kpi-economie-recit').textContent = aDesDonnees && jAchat >= 14 && c.economie > 0
+    ? `Soit environ ${fmtEuro2.format(c.economie / jAchat)} de gagnés chaque jour (estimation)` : '';
+
   // Bandeau discret : dernière recharge
   const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
   $('#bandeau-info').textContent = derniere
@@ -224,7 +229,7 @@ function afficherAccueil() {
   const delai = nombre(donnees.reglages.rappelJours) || 7;
   $('#bandeau-sauvegarde').hidden = !(aDesDonnees && jours >= delai);
   $('#bandeau-sauvegarde-texte').textContent = jours === Infinity
-    ? 'Aucune sauvegarde faite depuis cet appareil.'
+    ? 'Pense à sauvegarder.'
     : `Dernière sauvegarde il y a ${pluriel(Math.floor(jours), 'jour')}.`;
 
   afficherPhoto();
@@ -253,11 +258,11 @@ function afficherPhoto() {
 let filtreHistorique = 'recharges';
 
 // Une ligne de liste : toute la zone est un bouton « modifier », le ✕ supprime.
-function ligne(icone, titre, sous, montant, onModifier, onSupprimer) {
+function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone = '') {
   return el('li', { class: 'ligne' }, [
     // <span> et non <div> : un bouton ne doit contenir que des éléments « en ligne » (règle HTML)
     el('button', { class: 'ligne-zone', 'aria-label': 'Modifier : ' + titre + ', ' + sous, onclick: onModifier }, [
-      el('span', { class: 'ligne-icone', 'aria-hidden': 'true' }, icone),
+      el('span', { class: 'ligne-icone ' + classeIcone, 'aria-hidden': 'true' }, icone),
       el('span', { class: 'ligne-corps' }, [el('span', { class: 'ligne-titre' }, titre), el('span', { class: 'ligne-sous' }, sous)]),
       el('span', { class: 'ligne-montant' }, montant)
     ]),
@@ -340,14 +345,23 @@ function resumeDepenses(mois, items) {
     .filter(Boolean).join(' · ');
 }
 
-function ligneRecharge(x) {
+// v2.3 (audit UX) : une note recopiée à l'identique sur 3 recharges ou plus (ex. « Izivia travail ») n'apprend plus rien :
+// on la masque dans la liste pour pouvoir scanner. Elle reste visible dans le formulaire de modification.
+function notesRepetees() {
+  const n = {};
+  donnees.recharges.forEach((r) => { if (r.note) n[r.note] = (n[r.note] || 0) + 1; });
+  return new Set(Object.keys(n).filter((k) => n[k] >= 3));
+}
+
+function ligneRecharge(x, repetees = notesRepetees()) {
   const titre = NOM_TYPE[typeDe(x)];
   // Route : on affiche aussi le prix payé au kWh, pour comparer les exploitants (retour n°28).
   const prixKwh = typeDe(x) === 'route' && coutSaisi(x) && nombre(x.kwh) > 0 ? fmtPrix.format(nombre(x.cout) / nombre(x.kwh)) + ' €/kWh' : '';
-  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', x.note || '']
+  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', repetees.has(x.note) ? '' : (x.note || '')]
     .filter(Boolean).join(' · ');
   return ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
-    () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`));
+    () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`),
+    'ligne-icone-' + typeDe(x));
 }
 
 function ligneReleve(x) {
@@ -371,7 +385,7 @@ function afficherHistorique() {
   $('#btn-ajout-historique').textContent = filtreHistorique === 'recharges' ? '+ Recharge' : '+ Relevé';
   const elements = [...donnees[filtreHistorique]].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
-  if (filtreHistorique === 'recharges') afficherParMois(ul, 'recharges', elements, resumeRecharges, ligneRecharge);
+  if (filtreHistorique === 'recharges') { const rep = notesRepetees(); afficherParMois(ul, 'recharges', elements, resumeRecharges, (x) => ligneRecharge(x, rep)); }
   else afficherParMois(ul, 'releves', elements, resumeReleves(kmParMois()), ligneReleve);
 }
 
@@ -850,12 +864,12 @@ const informer = (titre, message) => demanderConfirmation({ titre, message, bout
 
 // Petit message en bas de l'écran qui disparaît tout seul.
 let minuteurToast;
-function notifier(texte) {
+function notifier(texte, duree = 2500) {
   const t = $('#toast');
   t.textContent = texte;
   t.hidden = false;
   clearTimeout(minuteurToast);
-  minuteurToast = setTimeout(() => { t.hidden = true; }, 2500);
+  minuteurToast = setTimeout(() => { t.hidden = true; }, duree);
 }
 
 /* ---------- 5. Formulaires : ajout ET modification ---------- */
@@ -886,7 +900,12 @@ function ouvrir(id, element = null) {
   }
   if (id === 'dialog-recharge') {
     // Nouvelle recharge : la case « kWh entamé » reprend le choix de la dernière recharge borne (souvent la même borne).
-    if (!element) form.elements.arrondi.checked = !!(donnees.recharges.filter((r) => typeDe(r) === 'borne').sort(parDateDecroissante)[0] || {}).arrondi;
+    if (!element) {
+      form.elements.arrondi.checked = !!(donnees.recharges.filter((r) => typeDe(r) === 'borne').sort(parDateDecroissante)[0] || {}).arrondi;
+      // v2.3 (audit UX) : le type proposé est celui de la dernière recharge saisie (on recharge souvent au même endroit).
+      const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
+      if (derniere) form.elements.type.value = typeDe(derniere);
+    }
     majFormRecharge();
   }
   dlg.showModal();
@@ -941,7 +960,21 @@ async function enregistrerFormulaire(e, construire) {
   if (/^\d{4}-\d{2}/.test(objet.date || '')) moisOuverts[liste + ':' + objet.date.slice(0, 7)] = true;
   form.closest('dialog').close();
   if (!enregistrerEtAfficher()) return;
-  notifier(idModif ? 'C’est fait : modification enregistrée' : 'C’est fait : ajout enregistré');
+  const compare = !idModif && liste === 'recharges' ? comparaisonDiesel(objet) : '';
+  notifier(idModif ? 'C’est fait : modification enregistrée' : compare ? 'C’est fait : ' + compare : 'C’est fait : ajout enregistré', compare ? 5000 : 2500);
+}
+
+// v2.3 (audit UX) — Le moment le plus gratifiant : juste après la saisie, on compare CE plein à un plein de diesel.
+// Estimation : kWh rechargés ÷ conso électrique moyenne (kWh/100 km) = km parcourables, puis ces km × conso diesel × prix du gazole du mois.
+// Pas assez de données (aucun km parcouru, recharge route sans coût…) : on renvoie '' et le message reste le message habituel.
+function comparaisonDiesel(r) {
+  const c = calculer();
+  if (!(c.conso100 > 0) || !(nombre(r.kwh) > 0) || !/^\d{4}-\d{2}/.test(r.date || '')) return '';
+  const km = nombre(r.kwh) / c.conso100 * 100;
+  const diesel = km * nombre(donnees.reglages.consoDiesel) / 100 * prixGazole(r.date.slice(0, 7));
+  const cout = coutRecharge({ ...r, type: r.type || 'borne' });
+  if (!(diesel > 0) || !(cout >= 0) || cout >= diesel) return '';   // pas de comparaison flatteuse… ni trompeuse
+  return `recharge enregistrée · ${fmtEuro2.format(cout)} au lieu d’environ ${fmtEuro2.format(diesel)} en diesel (estimation)`;
 }
 
 function brancherFormulaires() {
