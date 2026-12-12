@@ -15,7 +15,7 @@
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.4';
+const VERSION_APPLI = '2.5';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -314,19 +314,20 @@ function afficherAccueil() {
   afficherJalons();
   afficherPastilles(aDesDonnees);
 
-  // Bandeau discret : dernière recharge
-  const derniere = [...donnees.recharges].sort(parDateDecroissante)[0];
-  $('#bandeau-info').textContent = derniere
-    ? `Dernière recharge : ${NOM_TYPE[typeDe(derniere)].toLowerCase()}, ${dateLisible(derniere.date)} · ${euroOuTiret(coutRecharge(derniere))}`
-    : '';
+  // v2.5 : les 3 dernières recharges, avec leur étiquette de type (mêmes lignes que l'écran Recharges).
+  const dernieres = [...donnees.recharges].sort(parDateDecroissante).slice(0, 3);
+  $('#titre-dernieres').hidden = !dernieres.length;
+  $('#liste-accueil').replaceChildren(...dernieres.map((x) => ligneRecharge(x)));
 
   // v2.2 (retour n°22) — Bandeau visible : la dernière sauvegarde date de plus de N jours (7 par défaut).
   const jours = joursDepuisSauvegarde();
   const delai = nombre(donnees.reglages.rappelJours) || 7;
-  $('#bandeau-sauvegarde').hidden = !(aDesDonnees && jours >= delai);
+  // v2.5 : la ligne reste affichée (on voit l'état de sa sauvegarde d'un coup d'œil) ; elle ne devient jaune que si elle est en retard.
+  $('#bandeau-sauvegarde').hidden = !aDesDonnees;
+  $('#bandeau-sauvegarde').classList.toggle('en-retard', jours >= delai);
   $('#bandeau-sauvegarde-texte').textContent = jours === Infinity
     ? 'Pense à sauvegarder.'
-    : `Dernière sauvegarde il y a ${pluriel(Math.floor(jours), 'jour')}.`;
+    : jours < 1 ? 'Sauvegarde faite aujourd’hui.' : `Dernière sauvegarde il y a ${pluriel(Math.floor(jours), 'jour')}.`;
 
   afficherPhoto();
 }
@@ -354,12 +355,14 @@ function afficherPhoto() {
 let filtreHistorique = 'recharges';
 
 // Une ligne de liste : toute la zone est un bouton « modifier », le ✕ supprime.
-function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone = '') {
+// v2.5 : « statut » = petite étiquette colorée { texte, classe } affichée avant le montant (type de recharge, financement…).
+function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone = '', statut = null) {
   const li = el('li', { class: 'ligne' }, [
     // <span> et non <div> : un bouton ne doit contenir que des éléments « en ligne » (règle HTML)
     el('button', { class: 'ligne-zone', 'aria-label': 'Modifier : ' + titre + ', ' + sous, onclick: onModifier }, [
       el('span', { class: 'ligne-icone ' + classeIcone, 'aria-hidden': 'true' }, icone),
       el('span', { class: 'ligne-corps' }, [el('span', { class: 'ligne-titre' }, titre), el('span', { class: 'ligne-sous' }, sous)]),
+      ...(statut ? [el('span', { class: 'statut ' + statut.classe }, statut.texte)] : []),
       el('span', { class: 'ligne-montant' }, montant)
     ]),
     el('button', { class: 'bouton bouton-danger', 'aria-label': 'Supprimer : ' + titre, onclick: onSupprimer }, '✕')
@@ -400,9 +403,10 @@ async function supprimer(liste, id, description) {
     titre: 'Supprimer cet élément ?', message: description + '\nCette action est définitive.', bouton: 'Supprimer', danger: true
   });
   if (!ok) return;
+  const avant = copieDonnees();
   donnees[liste] = donnees[liste].filter((x) => x.id !== id);
   if (!enregistrerEtAfficher()) return;
-  notifier('C’est fait : élément supprimé');
+  notifier('C’est fait : élément supprimé', 2500, avant);
 }
 
 /* Regroupement par mois : chaque mois est une section repliable (<details>/<summary>, natif HTML).
@@ -478,15 +482,18 @@ function notesRepetees() {
   return new Set(Object.keys(n).filter((k) => n[k] >= 3));
 }
 
+const NOM_TYPE_COURT = { borne: 'Travail', maison: 'Maison', route: 'Route' };
+
 function ligneRecharge(x, repetees = notesRepetees()) {
   const titre = NOM_TYPE[typeDe(x)];
   // Route : on affiche aussi le prix payé au kWh, pour comparer les exploitants (retour n°28).
   const prixKwh = typeDe(x) === 'route' && coutSaisi(x) && nombre(x.kwh) > 0 ? fmtPrix.format(nombre(x.cout) / nombre(x.kwh)) + ' €/kWh' : '';
-  const sous = [dateLisible(x.date), fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', repetees.has(x.note) && typeDe(x) !== 'route' ? '' : (x.note || '')]
+  // v2.5 : le titre est la date, le type est dit par l'étiquette de statut (même couleurs que les Statistiques).
+  const sous = [fmtKwh.format(nombre(x.kwh)) + ' kWh', prixKwh, x.km ? fmtNombre.format(x.km) + ' km' : '', repetees.has(x.note) && typeDe(x) !== 'route' ? '' : (x.note || '')]
     .filter(Boolean).join(' · ');
-  return ligne('⚡︎', titre, sous, euroOuTiret(coutRecharge(x)),
+  return ligne('⚡︎', dateLisible(x.date), sous, euroOuTiret(coutRecharge(x)),
     () => ouvrir('dialog-recharge', x), () => supprimer('recharges', x.id, `Recharge ${titre.toLowerCase()} du ${dateLisible(x.date)}.`),
-    'ligne-icone-' + typeDe(x));
+    'ligne-icone-' + typeDe(x), { texte: NOM_TYPE_COURT[typeDe(x)], classe: 'statut-' + typeDe(x) });
 }
 
 function ligneReleve(x) {
@@ -499,7 +506,8 @@ function ligneReleve(x) {
 function ligneDepense(x) {
   return ligne(estFinancement(x) ? '%' : '🔧︎', x.categorie, [dateLisible(x.date), x.description].filter(Boolean).join(' · '),
     euroOuTiret(nombre(x.montant)), () => ouvrir('dialog-depense', x),
-    () => supprimer('depenses', x.id, `Dépense « ${x.categorie} » du ${dateLisible(x.date)}.`));
+    () => supprimer('depenses', x.id, `Dépense « ${x.categorie} » du ${dateLisible(x.date)}.`),
+    '', estFinancement(x) ? { texte: 'À part', classe: 'statut-neutre' } : null);
 }
 
 function afficherHistorique() {
@@ -894,9 +902,10 @@ async function supprimerTarif(t) {
     bouton: 'Supprimer', danger: true
   });
   if (!ok) return;
+  const avant = copieDonnees();
   donnees.tarifs[ongletTarif] = donnees.tarifs[ongletTarif].filter((x) => x.id !== t.id);
   if (!enregistrerEtAfficher()) return;
-  notifier('C’est fait : tarif supprimé');
+  notifier('C’est fait : tarif supprimé', 2500, avant);
 }
 
 // Une ligne de Réglages : soit une clé de PARAMETRES (touchable), soit [libellé, valeur] (calculée, non touchable).
@@ -936,6 +945,14 @@ function afficherReglages() {
   ]);
   remplirParametres('#resume-calcul', ['consoDiesel', 'pertesMaison']);
   $('#info-revente').textContent = texteRevente();
+  // v2.5 : le menu Réglages affiche l'essentiel de chaque écran à droite de sa ligne.
+  $('#etat-sauvegarde').textContent = (jours === Infinity ? 'Jamais sauvegardé sur cet appareil' : jours < 1 ? 'Dernière : aujourd’hui' : `Dernière : il y a ${pluriel(Math.floor(jours), 'jour')}`) +
+    ' · ' + pluriel(donnees.recharges.length, 'recharge');
+  $('#val-vehicule').textContent = v.nom || '—';
+  $('#val-tarifs').textContent = pluriel(donnees.tarifs.maison.length + donnees.tarifs.borne.length + donnees.tarifs.gazole.length, 'tarif');
+  $('#val-calcul').textContent = `Diesel ${fmtNombre.format(nombre(donnees.reglages.consoDiesel))} L/100 km, pertes maison ${fmtNombre.format(nombre(donnees.reglages.pertesMaison))} %`;
+  $('#val-rappel').textContent = pluriel(nombre(donnees.reglages.rappelJours) || 7, 'jour');
+  $('#val-version').textContent = VERSION_APPLI;
   afficherTarifs();
 }
 
@@ -989,12 +1006,28 @@ const informer = (titre, message) => demanderConfirmation({ titre, message, bout
 
 // Petit message en bas de l'écran qui disparaît tout seul.
 let minuteurToast;
-function notifier(texte, duree = 2500) {
+// v2.5 : « avant » (facultatif) = copie des données d'avant la modification. Si elle est donnée, le message propose « Annuler » :
+// un toucher remet les données comme elles étaient. Le message dure alors 6 s minimum pour avoir le temps de réagir.
+function notifier(texte, duree = 2500, avant = null) {
   const t = $('#toast');
-  t.textContent = texte;
+  t.replaceChildren(el('span', {}, texte));
+  if (avant) {
+    t.append(el('button', { type: 'button', class: 'toast-annuler', onclick: () => { t.hidden = true; restaurerCopie(avant); } }, 'Annuler'));
+    duree = Math.max(duree, 6000);
+  }
   t.hidden = false;
   clearTimeout(minuteurToast);
   minuteurToast = setTimeout(() => { t.hidden = true; }, duree);
+}
+
+// Copie complète des données (JSON : simple et suffisant, il n'y a que du texte et des nombres).
+const copieDonnees = () => JSON.parse(JSON.stringify(donnees));
+
+function restaurerCopie(avant) {
+  const apres = donnees;
+  donnees = avant;
+  if (!enregistrerEtAfficher()) { donnees = apres; return; }   // stockage refusé : on garde l'état actuel
+  notifier('Modification annulée');
 }
 
 /* ---------- 5. Formulaires : ajout ET modification ---------- */
@@ -1032,8 +1065,11 @@ function ouvrir(id, element = null) {
       if (derniere) form.elements.type.value = typeDe(derniere);
     }
     remplirLieuxConnus();
+    // v2.5 : « Plus de détails » s'ouvre seulement si la recharge modifiée utilise déjà un de ces champs.
+    $('#plus-details').open = !!(element && (element.km || element.note || coutSaisi(element)));
     majFormRecharge();
   }
+  if (id === 'dialog-depense') majAideCarteGrise();
   dlg.showModal();
 }
 
@@ -1045,7 +1081,22 @@ function majFormRecharge() {
   $('#champ-arrondi-recharge').hidden = type !== 'borne';
   f.cout.required = type === 'route';
   f.cout.placeholder = type === 'route' ? 'montant payé (obligatoire)' : 'calculé automatiquement';
+  // Route : le coût est obligatoire, donc son champ ne doit pas rester caché dans « Plus de détails ».
+  if (type === 'route') $('#plus-details').open = true;
+  // v2.5 : « Même que la dernière » = les kWh de la dernière recharge du MÊME type (on recharge souvent la même quantité).
+  const derniere = [...donnees.recharges].filter((r) => typeDe(r) === type && nombre(r.kwh) > 0).sort(parDateDecroissante)[0];
+  const bouton = $('#btn-meme-kwh');
+  bouton.hidden = !derniere;
+  if (derniere) { bouton.textContent = `Même que la dernière : ${fmtKwh.format(nombre(derniere.kwh))} kWh`; bouton.dataset.kwh = derniere.kwh; }
+  document.querySelectorAll('#raccourcis-recharge [data-jour]').forEach((b) => b.classList.toggle('actif', f.date.value === jourDecale(Number(b.dataset.jour))));
   majApercuCout();
+}
+
+// Date du jour décalée de n jours (n = -1 : hier), au format AAAA-MM-JJ des champs date.
+function jourDecale(n) {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 }
 
 function majApercuCout() {
@@ -1054,14 +1105,17 @@ function majApercuCout() {
   if (!f.kwh.value) { $('#apercu-cout').textContent = ''; return; }
   if (r.type === 'route') {
     $('#apercu-cout').textContent = r.cout !== null && nombre(r.kwh) > 0
-      ? `Prix payé : ${fmtPrix.format(nombre(r.cout) / nombre(r.kwh))} €/kWh` : 'Saisis le montant payé : il n’y a pas de tarif pour la route.';
+      ? `Prix payé : ${fmtPrix.format(nombre(r.cout) / nombre(r.kwh))} €/kWh` : 'Saisis le montant payé (Plus de détails) : il n’y a pas de tarif pour la route.';
     return;
   }
-  let texte = 'Coût retenu : ' + fmtEuro2.format(coutRecharge(r));
+  let texte = 'Coût estimé : ' + fmtEuro2.format(coutRecharge(r));
   const tarif = tarifObjetA(donnees.tarifs[r.type] || [], r.date);
   if (r.cout === null && r.type === 'borne' && r.arrondi) {
     texte += ` (${kwhFactures(r.kwh, true)} kWh entamés × ${fmtPrix.format(nombre(tarif.prix))} €)`;
   }
+  // v2.5 : comparaison diesel en direct, avant même d'enregistrer.
+  const est = estimationDiesel(r);
+  if (est) texte += ` · au lieu d’environ ${fmtEuro2.format(est.diesel)} en diesel`;
   $('#apercu-cout').textContent = texte;
 }
 
@@ -1073,14 +1127,17 @@ async function enregistrerFormulaire(e, construire) {
   const idModif = form.dataset.idModif;
   const objet = construire(form.elements);
   const jalonsAvant = jalonsAtteints();   // AVANT d'ajouter la saisie : sinon on ne verrait jamais de nouveau jalon
+  let avant = null;                       // v2.5 : copie pour le bouton « Annuler » du message (prise après confirmation, avant l'écriture)
   if (idModif) {
     const ok = await demanderConfirmation({ titre: 'Enregistrer les modifications ?', message: 'L’ancienne version sera remplacée.', bouton: 'Enregistrer' });
     if (!ok) return;
+    avant = copieDonnees();
     // String() : le formulaire mémorise l'id en texte, alors qu'un fichier importé peut contenir un id numérique.
     let trouve = false;
     donnees[liste] = donnees[liste].map((x) => (String(x.id) === idModif ? (trouve = true, { ...x, ...objet, id: x.id }) : x));
     if (!trouve) { informer('Modification impossible', 'Cet élément n’existe plus.'); return; }
   } else {
+    avant = copieDonnees();
     donnees[liste].push({ id: Storage.nouvelId(), ...CHAMPS_PAR_DEFAUT[liste], ...objet });
   }
   // Le mois de la saisie s'ouvre, pour qu'elle reste visible (même si sa date a changé de mois).
@@ -1090,21 +1147,35 @@ async function enregistrerFormulaire(e, construire) {
   const compare = !idModif && liste === 'recharges' ? comparaisonDiesel(objet) : '';
   const nouveauxJalons = [...jalonsAtteints()].filter((k) => !jalonsAvant.has(k)).map((k) => TEXTE_JALONS[k]);
   const suite = nouveauxJalons.length ? ' · Jalon atteint : ' + nouveauxJalons.join(', ') : '';
-  notifier((idModif ? 'C’est fait : modification enregistrée' : compare ? 'C’est fait : ' + compare : 'C’est fait : ajout enregistré') + suite, compare || suite ? 5500 : 2500);
+  notifier((idModif ? 'C’est fait : modification enregistrée' : compare ? 'C’est fait : ' + compare : 'C’est fait : ajout enregistré') + suite, compare || suite ? 5500 : 2500, avant);
 }
 
 // v2.3 (audit UX) — Le moment le plus gratifiant : juste après la saisie, on compare CE plein à un plein de diesel.
 // Estimation : kWh rechargés ÷ conso électrique moyenne (kWh/100 km) = km parcourables, puis ces km × conso diesel × prix du gazole du mois.
 // Pas assez de données (aucun km parcouru, recharge route sans coût…) : on renvoie '' et le message reste le message habituel.
-function comparaisonDiesel(r) {
+function estimationDiesel(r) {
   const c = calculer();
-  if (!(c.conso100 > 0) || !(nombre(r.kwh) > 0) || !/^\d{4}-\d{2}/.test(r.date || '')) return '';
+  if (!(c.conso100 > 0) || !(nombre(r.kwh) > 0) || !/^\d{4}-\d{2}/.test(r.date || '')) return null;
   const km = nombre(r.kwh) / c.conso100 * 100;
   const diesel = km * nombre(donnees.reglages.consoDiesel) / 100 * prixGazole(r.date.slice(0, 7));
-  if ((r.type === 'route' && !coutSaisi(r))) return '';   // route sans montant : pas de comparaison
+  if ((r.type === 'route' && !coutSaisi(r))) return null;   // route sans montant : pas de comparaison
   const cout = coutRecharge({ ...r, type: r.type || 'borne' });
-  if (!(diesel > 0) || !(cout > 0) || cout >= diesel) return '';   // coût nul = tarif manquant : on ne se vante pas   // pas de comparaison flatteuse… ni trompeuse
-  return `recharge enregistrée · ${fmtEuro2.format(cout)} au lieu d’environ ${fmtEuro2.format(diesel)} en diesel (estimation)`;
+  if (!(diesel > 0) || !(cout > 0) || cout >= diesel) return null;   // coût nul = tarif manquant ; pas de comparaison flatteuse… ni trompeuse
+  return { cout, diesel };
+}
+
+function comparaisonDiesel(r) {
+  const est = estimationDiesel(r);
+  return est ? `recharge enregistrée · ${fmtEuro2.format(est.cout)} au lieu d’environ ${fmtEuro2.format(est.diesel)} en diesel (estimation)` : '';
+}
+
+// v2.5 — La catégorie « Carte grise » des dépenses peut doubler le champ « Carte grise » du véhicule (déjà ajouté au prix d'acquisition).
+function majAideCarteGrise() {
+  const f = $('#form-depense').elements;
+  const cg = nombre(donnees.vehicule.carteGrise);
+  const zone = $('#aide-carte-grise');
+  zone.hidden = !(f.categorie.value === 'Carte grise' && cg > 0);
+  zone.textContent = `Attention : la carte grise (${fmtEuro2.format(cg)}) est déjà comptée dans le prix d’acquisition (Réglages > Véhicule). Ne la saisis pas deux fois.`;
 }
 
 // v2.4 — Menu du bouton « + » : on ferme le menu PUIS on ouvre le formulaire choisi.
@@ -1135,6 +1206,16 @@ function brancherFormulaires() {
   document.querySelectorAll('[data-ouvrir]').forEach((b) => b.addEventListener('click', () => ouvrir(b.dataset.ouvrir)));
   document.querySelectorAll('[data-fermer]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
   $('#form-recharge').addEventListener('input', majFormRecharge);
+  // v2.5 : raccourcis de saisie (date, kWh de la dernière recharge). On remplit le champ puis on relance le calcul.
+  document.querySelectorAll('#raccourcis-recharge [data-jour]').forEach((b) => b.addEventListener('click', () => {
+    $('#form-recharge').elements.date.value = jourDecale(Number(b.dataset.jour));
+    majFormRecharge();
+  }));
+  $('#btn-meme-kwh').addEventListener('click', (e) => {
+    $('#form-recharge').elements.kwh.value = e.currentTarget.dataset.kwh;
+    majFormRecharge();
+  });
+  $('#form-depense').elements.categorie.addEventListener('change', majAideCarteGrise);
 
   // arrondi : enregistré pour une recharge borne seulement (undefined = champ absent du fichier).
   $('#form-recharge').addEventListener('submit', (e) => enregistrerFormulaire(e, (f) => ({
@@ -1169,6 +1250,7 @@ function brancherReglages() {
   // Tarifs : onglets, ajout, formulaire.
   document.querySelectorAll('.filtre-tarif').forEach((b) => b.addEventListener('click', () => { ongletTarif = b.dataset.tarif; afficherTarifs(); }));
   $('#btn-nouveau-tarif').addEventListener('click', () => ouvrirTarif());
+  $('#btn-rappel').addEventListener('click', () => ouvrirParametre('rappelJours'));
   $('#form-tarif').addEventListener('submit', enregistrerTarif);
 
   // Véhicule, calcul, revente estimée : une petite fenêtre par paramètre (retour n°18).
@@ -1381,10 +1463,11 @@ async function enregistrerParametre(e) {
     message: `${p.libelle} : ${p.afficher(avant)} → ${p.afficher(valeur)}`, bouton: 'Enregistrer'
   });
   if (!ok) return;
+  const avantModif = copieDonnees();
   donnees[p.objet][cle] = valeur;
   if (!enregistrerEtAfficher()) return;
   form.closest('dialog').close();
-  notifier('C’est fait : ' + p.libelle.toLowerCase() + ' enregistré');
+  notifier('C’est fait : ' + p.libelle.toLowerCase() + ' enregistré', 2500, avantModif);
 }
 
 /* ---------- 7. Navigation et démarrage ---------- */
@@ -1395,7 +1478,8 @@ function naviguer() {
   document.querySelectorAll('.ecran').forEach((s) => { s.hidden = s.id !== 'ecran-' + existe; });
   document.querySelectorAll('.nav a').forEach((a) => {
     // Le Détail dépend de l'Accueil, le Bilan de revente des Réglages : leur onglet reste allumé.
-    const parent = { detail: 'accueil', revente: 'reglages' }[existe] || existe;
+    // v2.5 : les écrans « reglages-xxx » dépendent aussi de Réglages.
+    const parent = { detail: 'accueil', revente: 'reglages' }[existe] || (existe.startsWith('reglages-') ? 'reglages' : existe);
     const actif = a.dataset.ecran === parent;
     a.classList.toggle('actif', actif);
     if (actif) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -1412,6 +1496,7 @@ toutAfficher();
 naviguer();
 // v2.2 — Demande au navigateur de protéger les données (Safari décide seul, sans garantie).
 Storage.demanderPersistance().then((etat) => {
+  $('#val-stockage').textContent = { oui: 'Protégé · données sur cet appareil', non: 'Non protégé · sauvegarde régulièrement', inconnu: 'Données sur cet appareil' }[etat] || 'Données sur cet appareil';
   $('#info-persistance').textContent = {
     oui: 'Stockage protégé : le navigateur ne doit pas effacer ces données pour faire de la place. Supprimer l’icône de l’appli les efface quand même : garde tes sauvegardes.',
     non: 'Stockage non protégé : Safari peut effacer les données d’un site peu utilisé. Ouvre l’appli par son icône et sauvegarde régulièrement.',
