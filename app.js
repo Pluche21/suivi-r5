@@ -15,7 +15,7 @@
    Les données passent toujours par Storage (storage.js).
    ===================================================================== */
 
-const VERSION_APPLI = '2.5';
+const VERSION_APPLI = '2.6';
 let donnees = Storage.charger();
 
 /* ---------- 1. Outils ---------- */
@@ -389,13 +389,17 @@ function brancherBalayage(li, onSupprimer) {
     li.classList.toggle('balayage-actif', dx < -20);
     li.classList.toggle('balayage-pret', dx < -90);
   }, { passive: true });
+  let glisse = false;   // v2.6 : après un balayage, le doigt qui se lève ne doit pas « toucher » la ligne (ouvrir la modification)
   li.addEventListener('touchend', () => {
     if (x0 === null) return;
     const pret = dx < -90;
+    glisse = dx < -20;
     x0 = null;
     remettre();
+    if (glisse) setTimeout(() => { glisse = false; }, 400);
     if (pret) onSupprimer();
   });
+  li.addEventListener('click', (e) => { if (glisse) { e.stopPropagation(); e.preventDefault(); glisse = false; } }, true);
   li.addEventListener('touchcancel', () => { x0 = null; remettre(); });
 }
 
@@ -516,19 +520,12 @@ function afficherHistorique() {
   ul.replaceChildren();
   document.querySelectorAll('#ecran-recharges .filtre').forEach((b) => b.classList.toggle('actif', b.dataset.filtre === filtreHistorique));
   // Retour n°21 : le bouton de l'en-tête suit le filtre actif.
-  $('#btn-ajout-historique').textContent = filtreHistorique === 'recharges' ? '+ Recharge' : '+ Relevé';
+  $('#btn-ajout-historique').textContent = { recharges: '+ Recharge', releves: '+ Relevé', depenses: '+ Dépense' }[filtreHistorique];
   const elements = [...donnees[filtreHistorique]].sort(parDateDecroissante);
   if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Rien pour le moment.')); return; }
   if (filtreHistorique === 'recharges') { const rep = notesRepetees(); afficherParMois(ul, 'recharges', elements, resumeRecharges, (x) => ligneRecharge(x, rep)); }
+  else if (filtreHistorique === 'depenses') afficherParMois(ul, 'depenses', elements, resumeDepenses, ligneDepense);   // v2.6 : l'ancien onglet Entretien est ici
   else afficherParMois(ul, 'releves', elements, resumeReleves(kmParMois()), ligneReleve);
-}
-
-function afficherDepenses() {
-  const ul = $('#liste-depenses');
-  ul.replaceChildren();
-  const elements = [...donnees.depenses].sort(parDateDecroissante);
-  if (!elements.length) { ul.append(el('li', { class: 'vide' }, 'Aucune dépense pour le moment.')); return; }
-  afficherParMois(ul, 'depenses', elements, resumeDepenses, ligneDepense);
 }
 
 /* ---------- Détail du coût (écran ouvert depuis la carte « Coût total ») ---------- */
@@ -574,7 +571,6 @@ function afficherDetail() {
 const fmtMoisCourt = new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit' });
 const moisCourt = (m) => fmtMoisCourt.format(new Date(m + '-15T12:00:00'));   // '2026-10' -> 'oct. 26'
 const NB_MOIS_GRAPHE = 12;     // on montre les 12 derniers mois ; les totaux, eux, couvrent toute la détention
-const NB_SEMAINES_GRAPHE = 12;
 
 // Barres verticales. colonnes = [{ etiquette, texte, aide, segments: [{ valeur, classe }] }]
 // Les segments s'empilent de bas en haut (ex. borne puis maison).
@@ -598,12 +594,16 @@ function afficherStats() {
   const v = donnees.vehicule;
   const conso = fmtNombre.format(nombre(donnees.reglages.consoDiesel));
   const aDesDonnees = donnees.recharges.length || v.prixVehicule;
+  // v2.6 : sans aucun prix du gazole, le diesel serait compté 0 € et l'économie faussée (négative) : on le dit au lieu de l'afficher.
+  const aPrixGazole = donnees.tarifs.gazole.some((t) => t.mois && nombre(t.prix) > 0);
   const mois = statsParMois();
   const recents = mois.slice(-NB_MOIS_GRAPHE);
 
   // 1. Économie et gain mois par mois (retour n°13)
-  $('#stats-economie').textContent = aDesDonnees ? euroOuTiret(c.economie, fmtEuro) : '—';
-  $('#stats-economie-detail').textContent = aDesDonnees
+  $('#stats-economie').textContent = aDesDonnees && aPrixGazole ? euroOuTiret(c.economie, fmtEuro) : '—';
+  $('#stats-economie-detail').textContent = aDesDonnees && !aPrixGazole
+    ? 'Renseigne le prix du gazole dans Réglages > Tarifs pour estimer l’économie.'
+    : aDesDonnees
     ? `${euroOuTiret(c.diesel, fmtEuro)} en diesel contre ${euroOuTiret(c.energie, fmtEuro)} en électricité` + (v.dateAchat ? ` depuis le ${dateLisible(v.dateAchat)}` : '')
     : 'Importe tes données dans Réglages pour commencer.';
   $('#legende-diesel').textContent = `Diesel (${conso} L/100, gazole du mois)`;
@@ -621,66 +621,52 @@ function afficherStats() {
     ];
   }) : [el('p', { class: 'vide' }, 'Pas encore assez de kilomètres ni de recharges.')]));
 
-  // 2. Total de l'énergie depuis l'achat (retour n°19)
-  $('#stats-energie-total').textContent = donnees.recharges.length ? euroOuTiret(c.energie) : '—';
-  $('#stats-energie-total-detail').textContent = donnees.recharges.length
-    ? [`${fmtNombre.format(c.kwh)} kWh en ${pluriel(donnees.recharges.length, 'recharge')}`,
-      c.kmParcourus ? `${euroOuTiret(c.cout100)} aux 100 km` : '',
-      v.dateAchat ? `depuis le ${dateLisible(v.dateAchat)}` : ''].filter(Boolean).join(' · ')
-    : 'Aucune recharge pour le moment.';
-
-  // 3. Indicateurs
+  // 2. Les trois chiffres clés (v2.6 : conso + coût aux 100 km, prix moyen + kWh totaux, surcoût maison)
   const surcout = surcoutMaison(mois);
   $('#stats-surcout').textContent = surcout ? euroOuTiret(surcout.moyenne) : '—';
-  $('#stats-surcout-detail').textContent = surcout ? surcout.texte : 'par mois, sur la facture d’électricité';
-  $('#stats-conso').textContent = c.kmParcourus && c.kwh ? fmtNombre.format(c.conso100) : '—';
-  const semaines = donnees.releves.filter((r) => nombre(r.kmSemaine) > 0 && r.date).sort((a, b) => a.date.localeCompare(b.date));
-  const moyenne = semaines.length ? semaines.reduce((s, r) => s + nombre(r.kmSemaine), 0) / semaines.length : 0;
-  $('#stats-km-semaine').textContent = moyenne ? fmtNombre.format(Math.round(moyenne)) : '—';
-  $('#stats-km-semaine-detail').textContent = semaines.length ? `moyenne de ${pluriel(semaines.length, 'relevé')}` : 'aucun relevé avec les km de la semaine';
+  $('#stats-surcout-detail').textContent = surcout ? 'par mois, pertes incluses' : 'par mois, sur la facture d’électricité';
+  $('#stats-surcout-detail').title = surcout ? surcout.texte : '';   // phrase complète au survol (Mac)
+  const aConso = c.kmParcourus && c.kwh;
+  $('#stats-conso').replaceChildren(aConso ? fmtNombre.format(c.conso100) : '—', el('span', { class: 'unite' }, aConso ? ' kWh/100 km' : ''));
+  $('#stats-conso-detail').textContent = aConso ? `${euroOuTiret(c.cout100)} aux 100 km` : 'depuis l’achat';
   const lieux = statsParLieu();
   const prixMoyen = (cout, kwh) => (kwh > 0 ? fmtPrix.format(cout / kwh) + ' €' : '—');
   $('#stats-prix-kwh').textContent = c.kwh ? prixMoyen(c.energie, c.kwh) : '—';
-  $('#stats-prix-kwh-detail').textContent = c.kwh
-    ? lieux.filter((l) => l.nb).map((l) => `${NOM_TYPE[l.type].toLowerCase()} ${prixMoyen(l.cout, l.kwh)}`).join(' · ') : '';
+  $('#stats-prix-kwh-detail').textContent = c.kwh ? `${fmtNombre.format(c.kwh)} kWh en ${pluriel(donnees.recharges.length, 'recharge')}` : '';
 
-  // 4. Énergie par mois (travail + maison + route empilées)
+  // 3. Énergie par mois (travail + maison + route empilées)
   barresVerticales($('#stats-energie'), recents.filter((m) => m.electrique > 0).map((m) => ({
     etiquette: moisCourt(m.mois), texte: euroOuTiret(m.electrique, fmtEuro),
     aide: `${moisLisible(m.mois)} : travail ${euroOuTiret(m.borne)}, maison ${euroOuTiret(m.maison)}` + (m.route ? `, route ${euroOuTiret(m.route)}` : ''),
     segments: TYPES_RECHARGE.map((t) => ({ valeur: m[t], classe: 'trait-' + t }))
   })), 'Aucune recharge pour le moment.');
 
-  // 5. Km par semaine (relevés du lundi)
-  barresVerticales($('#stats-km'), semaines.slice(-NB_SEMAINES_GRAPHE).map((r) => {
-    const d = new Date(r.date + 'T12:00:00');
-    return {
-      etiquette: Number.isNaN(d.getTime()) ? '?' : `${d.getDate()}/${d.getMonth() + 1}`,
-      texte: fmtNombre.format(Math.round(nombre(r.kmSemaine))),
-      aide: `Semaine du relevé du ${dateLisible(r.date)} : ${fmtNombre.format(nombre(r.kmSemaine))} km`,
-      segments: [{ valeur: nombre(r.kmSemaine), classe: 'trait-borne' }]
-    };
-  }), 'Aucun relevé avec les km de la semaine.');
-
-  // 6. Où je recharge (retours n°20 et 28) : barre de répartition en kWh + tableau kWh / € / €/kWh / part
+  // 4. Répartition par lieu : barre + une phrase (v2.6), tableau replié
   const totalKwh = lieux.reduce((s, l) => s + l.kwh, 0);
   const presents = lieux.filter((l) => l.nb);
   const pct = (x) => (totalKwh > 0 ? Math.round(x / totalKwh * 100) + ' %' : '—');
   $('#stats-repartition').hidden = !(totalKwh > 0);
   $('#stats-repartition').replaceChildren(...presents.map((l) => el('i', { class: 'trait-' + l.type, style: `flex:${l.kwh} 1 0` })));
+  $('#stats-repartition-texte').textContent = totalKwh > 0
+    ? presents.map((l) => `${NOM_TYPE[l.type]} ${pct(l.kwh)} · ${euroOuTiret(l.cout)}`).join('  —  ') : '';
   const tbody = $('#stats-lieux tbody');
   tbody.replaceChildren(...presents.map((l) => el('tr', {}, [
     el('td', {}, [el('i', { class: 'pastille pastille-' + l.type }), NOM_TYPE[l.type]]),
-    el('td', {}, fmtNombre.format(l.kwh)), el('td', {}, euroOuTiret(l.cout)), el('td', {}, prixMoyen(l.cout, l.kwh)), el('td', {}, pct(l.kwh))
+    el('td', {}, fmtNombre.format(l.kwh)), el('td', {}, euroOuTiret(l.cout)), el('td', {}, prixMoyen(l.cout, l.kwh))
   ])));
   $('#stats-lieux').querySelector('tfoot')?.remove();
   if (presents.length > 1) {
     $('#stats-lieux').append(el('tfoot', {}, el('tr', {}, [el('td', {}, 'Total'), el('td', {}, fmtNombre.format(totalKwh)),
-      el('td', {}, euroOuTiret(c.energie)), el('td', {}, prixMoyen(c.energie, totalKwh)), el('td', {}, '100 %')])));
+      el('td', {}, euroOuTiret(c.energie)), el('td', {}, prixMoyen(c.energie, totalKwh))])));
   }
   $('#stats-lieux').hidden = !presents.length;
+  $('#stats-detail-lieux').hidden = !presents.length;
+  // v2.6 : le graphique « Km par semaine » est retiré, il ne reste que la moyenne, en texte
+  const semaines = donnees.releves.filter((r) => nombre(r.kmSemaine) > 0 && r.date);
+  const moyenne = semaines.length ? semaines.reduce((s, r) => s + nombre(r.kmSemaine), 0) / semaines.length : 0;
+  $('#stats-km-semaine-texte').textContent = moyenne ? `Km par semaine : ${fmtNombre.format(Math.round(moyenne))} en moyenne (${pluriel(semaines.length, 'relevé')}).` : '';
   const gratuites = donnees.recharges.filter((r) => typeDe(r) === 'borne' && coutSaisi(r) && nombre(r.cout) === 0).length;
-  $('#stats-lieux-note').textContent = !presents.length ? 'Aucune recharge pour le moment.'
+  $('#stats-lieux-note').textContent = !presents.length ? ''
     : ['Maison : pertes de recharge incluses dans le coût.', gratuites ? `Travail : dont ${pluriel(gratuites, 'recharge')} non facturée${gratuites > 1 ? 's' : ''} (0 €).` : '']
       .filter(Boolean).join(' ');
 }
@@ -960,7 +946,6 @@ function afficherReglages() {
 function toutAfficher() {
   afficherAccueil();
   afficherHistorique();
-  afficherDepenses();
   afficherDetail();
   afficherStats();
   afficherRevente();
@@ -1242,7 +1227,7 @@ function brancherFormulaires() {
     afficherHistorique();
   }));
   // Retour n°21 : le bouton de l'en-tête ouvre le formulaire qui correspond au filtre actif.
-  $('#btn-ajout-historique').addEventListener('click', () => ouvrir(filtreHistorique === 'recharges' ? 'dialog-recharge' : 'dialog-releve'));
+  $('#btn-ajout-historique').addEventListener('click', () => ouvrir({ recharges: 'dialog-recharge', releves: 'dialog-releve', depenses: 'dialog-depense' }[filtreHistorique]));
 }
 
 /* ---------- 6. Réglages : véhicule, tarifs, calcul, export, import, photo ---------- */
@@ -1474,7 +1459,8 @@ async function enregistrerParametre(e) {
 /* ---------- 7. Navigation et démarrage ---------- */
 
 function naviguer() {
-  const ecran = (location.hash || '#accueil').slice(1);
+  let ecran = (location.hash || '#accueil').slice(1);
+  if (ecran === 'entretien') { filtreHistorique = 'depenses'; afficherHistorique(); ecran = 'recharges'; }   // v2.6 : l'ancien onglet Entretien est devenu le filtre « Dépenses » de l'Historique
   const existe = document.getElementById('ecran-' + ecran) ? ecran : 'accueil';
   document.querySelectorAll('.ecran').forEach((s) => { s.hidden = s.id !== 'ecran-' + existe; });
   document.querySelectorAll('.nav a').forEach((a) => {
