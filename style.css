@@ -452,7 +452,6 @@ button.parametre:hover { background: var(--surface-2); }
   #ecran-stats > .grille-chiffres { order: 3; }
   #ecran-stats > .carte-heros { grid-column: auto; }
 }
-}
 
 /* Pastilles sous le grand chiffre */
 .pastilles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }

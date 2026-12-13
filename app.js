@@ -137,6 +137,11 @@ function prixGazole(mois, d = donnees) {
   return prix;
 }
 
+// v2.6 : y a-t-il au moins un prix du gazole ? Sans lui le diesel compte 0 € et l'économie serait fausse (on ne l'affiche pas).
+function aPrixGazole(d = donnees) {
+  return ((d.tarifs && d.tarifs.gazole) || []).some((t) => t.mois && nombre(t.prix) > 0);
+}
+
 // Toutes les grandeurs du tableau de bord, calculées en un seul endroit.
 function calculer(d = donnees) {
   const v = d.vehicule;
@@ -298,7 +303,7 @@ function afficherAccueil() {
   $('#hero-sous-titre').textContent = 'Renault 5 E-Tech' + (c.kmActuel ? ' · ' + fmtNombre.format(c.kmActuel) + ' km' : '');
 
   const aDesDonnees = donnees.recharges.length || v.prixVehicule;
-  $('#kpi-economie').textContent = aDesDonnees ? euroOuTiret(c.economie, fmtEuro) : '—';
+  $('#kpi-economie').textContent = aDesDonnees && aPrixGazole() ? euroOuTiret(c.economie, fmtEuro) : '—';
   $('#kpi-economie-detail').textContent = v.dateAchat
     ? `Depuis le ${dateLisible(v.dateAchat)} · diesel ${fmtNombre.format(donnees.reglages.consoDiesel)} L/100 km`
     : 'Importe tes données dans Réglages pour commencer.';
@@ -309,7 +314,7 @@ function afficherAccueil() {
 
   // v2.3 (audit UX) : une phrase qui raconte le chiffre. Gain moyen par jour, seulement après 14 jours (avant, la moyenne n'a pas de sens).
   const jAchat = v.dateAchat ? Math.floor((Date.now() - new Date(v.dateAchat + 'T12:00:00').getTime()) / 864e5) : 0;
-  $('#kpi-economie-recit').textContent = aDesDonnees && jAchat >= 14 && c.economie > 0
+  $('#kpi-economie-recit').textContent = aDesDonnees && aPrixGazole() && jAchat >= 14 && c.economie > 0
     ? `Soit environ ${fmtEuro2.format(c.economie / jAchat)} de gagnés chaque jour (estimation)` : '';
 
   afficherJalons();
@@ -376,6 +381,7 @@ function ligne(icone, titre, sous, montant, onModifier, onSupprimer, classeIcone
 // de confirmation habituelle s'ouvre, donc rien n'est supprimé sans validation. Le ✕ reste pour la souris.
 function brancherBalayage(li, onSupprimer) {
   let x0 = null, y0 = 0, dx = 0, vertical = false;
+  let glisse = false;   // v2.6 : vrai juste après un balayage ; le clic « fantôme » du doigt qui se lève est alors ignoré (capture sur le li, avant le bouton enfant)
   const remettre = () => { li.style.transition = 'transform .2s'; li.style.transform = ''; li.classList.remove('balayage-actif', 'balayage-pret'); };
   li.addEventListener('touchstart', (e) => {
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; vertical = false; li.style.transition = 'none';
@@ -389,7 +395,6 @@ function brancherBalayage(li, onSupprimer) {
     li.classList.toggle('balayage-actif', dx < -20);
     li.classList.toggle('balayage-pret', dx < -90);
   }, { passive: true });
-  let glisse = false;   // v2.6 : après un balayage, le doigt qui se lève ne doit pas « toucher » la ligne (ouvrir la modification)
   li.addEventListener('touchend', () => {
     if (x0 === null) return;
     const pret = dx < -90;
@@ -595,13 +600,13 @@ function afficherStats() {
   const conso = fmtNombre.format(nombre(donnees.reglages.consoDiesel));
   const aDesDonnees = donnees.recharges.length || v.prixVehicule;
   // v2.6 : sans aucun prix du gazole, le diesel serait compté 0 € et l'économie faussée (négative) : on le dit au lieu de l'afficher.
-  const aPrixGazole = donnees.tarifs.gazole.some((t) => t.mois && nombre(t.prix) > 0);
+  const gazoleOk = aPrixGazole();
   const mois = statsParMois();
   const recents = mois.slice(-NB_MOIS_GRAPHE);
 
   // 1. Économie et gain mois par mois (retour n°13)
-  $('#stats-economie').textContent = aDesDonnees && aPrixGazole ? euroOuTiret(c.economie, fmtEuro) : '—';
-  $('#stats-economie-detail').textContent = aDesDonnees && !aPrixGazole
+  $('#stats-economie').textContent = aDesDonnees && gazoleOk ? euroOuTiret(c.economie, fmtEuro) : '—';
+  $('#stats-economie-detail').textContent = aDesDonnees && !gazoleOk
     ? 'Renseigne le prix du gazole dans Réglages > Tarifs pour estimer l’économie.'
     : aDesDonnees
     ? `${euroOuTiret(c.diesel, fmtEuro)} en diesel contre ${euroOuTiret(c.energie, fmtEuro)} en électricité` + (v.dateAchat ? ` depuis le ${dateLisible(v.dateAchat)}` : '')
@@ -625,7 +630,6 @@ function afficherStats() {
   const surcout = surcoutMaison(mois);
   $('#stats-surcout').textContent = surcout ? euroOuTiret(surcout.moyenne) : '—';
   $('#stats-surcout-detail').textContent = surcout ? 'par mois, pertes incluses' : 'par mois, sur la facture d’électricité';
-  $('#stats-surcout-detail').title = surcout ? surcout.texte : '';   // phrase complète au survol (Mac)
   const aConso = c.kmParcourus && c.kwh;
   $('#stats-conso').replaceChildren(aConso ? fmtNombre.format(c.conso100) : '—', el('span', { class: 'unite' }, aConso ? ' kWh/100 km' : ''));
   $('#stats-conso-detail').textContent = aConso ? `${euroOuTiret(c.cout100)} aux 100 km` : 'depuis l’achat';
@@ -664,7 +668,11 @@ function afficherStats() {
   // v2.6 : le graphique « Km par semaine » est retiré, il ne reste que la moyenne, en texte
   const semaines = donnees.releves.filter((r) => nombre(r.kmSemaine) > 0 && r.date);
   const moyenne = semaines.length ? semaines.reduce((s, r) => s + nombre(r.kmSemaine), 0) / semaines.length : 0;
-  $('#stats-km-semaine-texte').textContent = moyenne ? `Km par semaine : ${fmtNombre.format(Math.round(moyenne))} en moyenne (${pluriel(semaines.length, 'relevé')}).` : '';
+  // Une seule ligne de notes sous les chiffres clés : période du surcoût maison + moyenne de km par semaine (visibles aussi sur iPhone, sans survol)
+  $('#stats-km-semaine-texte').textContent = [
+    surcout ? `Surcoût maison : ${surcout.texte.replace(/, pertes incluses$/, '')}.` : '',
+    moyenne ? `Km par semaine : ${fmtNombre.format(Math.round(moyenne))} en moyenne (${pluriel(semaines.length, 'relevé')}).` : ''
+  ].filter(Boolean).join(' ');
   const gratuites = donnees.recharges.filter((r) => typeDe(r) === 'borne' && coutSaisi(r) && nombre(r.cout) === 0).length;
   $('#stats-lieux-note').textContent = !presents.length ? ''
     : ['Maison : pertes de recharge incluses dans le coût.', gratuites ? `Travail : dont ${pluriel(gratuites, 'recharge')} non facturée${gratuites > 1 ? 's' : ''} (0 €).` : '']
@@ -1460,7 +1468,7 @@ async function enregistrerParametre(e) {
 
 function naviguer() {
   let ecran = (location.hash || '#accueil').slice(1);
-  if (ecran === 'entretien') { filtreHistorique = 'depenses'; afficherHistorique(); ecran = 'recharges'; }   // v2.6 : l'ancien onglet Entretien est devenu le filtre « Dépenses » de l'Historique
+  if (ecran === 'entretien') { filtreHistorique = 'depenses'; history.replaceState(null, '', '#recharges'); afficherHistorique(); ecran = 'recharges'; }   // v2.6 : l'ancien onglet Entretien est devenu le filtre « Dépenses » de l'Historique
   const existe = document.getElementById('ecran-' + ecran) ? ecran : 'accueil';
   document.querySelectorAll('.ecran').forEach((s) => { s.hidden = s.id !== 'ecran-' + existe; });
   document.querySelectorAll('.nav a').forEach((a) => {
